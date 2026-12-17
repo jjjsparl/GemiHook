@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { ensureBackend, reconcilePid } from "../lib/backend-manager.mjs";
+import { importCookie } from "../lib/login.mjs";
+import { ensureProvisioned } from "../lib/provision.mjs";
 import { applyRepeatGuard } from "../lib/repeat-guard.mjs";
 import { guardStream } from "../lib/sse-guard.mjs";
 import { repairCompletion, repairJsonText, repairSSEStream, repairToolCalls } from "../lib/tool-repair.mjs";
@@ -236,6 +239,85 @@ add("pid-stale", "pid", async () => {
     return { leftover: 0 };
   } finally { rmSync(h.base, { recursive: true, force: true }); }
 });
+const shaHex = (buf) => createHash("sha256").update(buf).digest("hex");
+const pinMan = (sum) => ({ version: "t14", repository: "ex/repo", tag: "t14", binaries: { "win32-x64": { asset: "a.exe", sha256: sum } } });
+const pinOpts = (fetchFn, manifest) => ({ fetchFn, manifest, platform: "win32", arch: "x64", downloadTimeoutMs: 500 });
+const exeOf = (dir) => join(dir, "bin", "gemini-web2api-go.exe");
+const CNAMES = ["SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "OSID"];
+const CVAL = CNAMES.map((name, i) => `${name}=fv${i}x`).join("; ");
+async function badPull(kind) {
+  const dir = temp("mgph-");
+  const apiKey = "gw_fieldprovkey";
+  const adminToken = "fieldprovadmintok";
+  const old = Buffer.from("old-field-bin");
+  const manifest = pinMan(shaHex(Buffer.from("good-field-bin")));
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "config.json"), "{\"host\":\"127.0.0.1\",\"port\":18083}");
+  writeFileSync(join(dir, "secrets.json"), JSON.stringify({ apiKey, adminToken }));
+  writeFileSync(exeOf(dir), old);
+  let hits = 0;
+  const fetchFn = async () => {
+    hits += 1;
+    return kind === "404" ? new Response("no", { status: 404 }) : new Response(Buffer.from("wrong-field-bin"), { status: 200 });
+  };
+  const leak = (err) => `${err?.message || ""}`.includes(apiKey) || `${err?.message || ""}`.includes(adminToken);
+  try {
+    let err;
+    try { await ensureProvisioned(dir, pinOpts(fetchFn, manifest)); } catch (e) { err = e; }
+    if (hits || leak(err) || !String(err?.message).includes("provision stage: verify") || !readFileSync(exeOf(dir)).equals(old)) fail("keep");
+    rmSync(exeOf(dir));
+    try { await ensureProvisioned(dir, pinOpts(fetchFn, manifest)); err = null; } catch (e) { err = e; }
+    const stage = kind === "404" ? "download" : "verify";
+    const left = readdirSync(join(dir, "bin")).filter((n) => n.includes(".tmp-") || n.endsWith(".exe"));
+    if (hits !== 1 || leak(err) || !String(err?.message).includes(`provision stage: ${stage}`) || left.length) fail("dl");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+async function freshProvision() {
+  const dir = temp("mgpf-");
+  const body = Buffer.from("fresh-field-bin");
+  const manifest = pinMan(shaHex(body));
+  let hits = 0;
+  const fetchFn = async () => { hits += 1; return new Response(body, { status: 200 }); };
+  try {
+    const first = await ensureProvisioned(dir, pinOpts(fetchFn, manifest));
+    const cfg = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
+    const sec = JSON.parse(readFileSync(join(dir, "secrets.json"), "utf8"));
+    if (!first.installed || !first.createdConfig || !first.createdSecrets || cfg.host !== "127.0.0.1" || cfg.port !== 18083) fail("fresh");
+    if (!/^gw_[0-9a-f]{64}$/.test(sec.apiKey) || !/^[0-9a-f]{64}$/.test(sec.adminToken) || shaHex(readFileSync(exeOf(dir))) !== shaHex(body)) fail("files");
+    const second = await ensureProvisioned(dir, pinOpts(fetchFn, manifest));
+    if (second.installed || second.createdConfig || second.createdSecrets || hits !== 1) fail("idem");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+async function loginFail(mode) {
+  const adm = "fld-adm-tok";
+  const api = "fld-api-key";
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    const path = String(url).split("/admin/api/")[1];
+    calls.push(init.method);
+    if (init.method === "POST" && path === "cookies") return { status: 200, text: async () => "{\"id\":8}" };
+    if (String(path).endsWith("/check")) {
+      if (mode === "throw") throw new Error(`down ${CVAL} ${adm} ${api}`);
+      return { status: 200, text: async () => JSON.stringify({ ok: false, detail: `rejected ${CVAL} ${adm} ${api}` }) };
+    }
+    if (mode === "del") return { status: 500, text: async () => JSON.stringify({ error: `boom ${adm} ${api} ${CVAL}` }) };
+    return { status: 200, text: async () => "{\"ok\":true}" };
+  };
+  let err;
+  try { await importCookie("http://127.0.0.1:9", adm, { cookie: CVAL, authuser: 0 }, { fetchFn, secrets: [api] }); }
+  catch (e) { err = e; }
+  const msg = String(err?.message || "");
+  if (!calls.includes("DELETE") || msg.includes(CVAL) || msg.includes(adm) || msg.includes(api)) fail("rb");
+  if (mode === "del" && (!msg.includes("rollback failed") || !msg.includes("rejected"))) fail("del");
+  if (mode === "soft" && (msg.includes("rollback failed") || !msg.includes("rejected"))) fail("soft");
+  if (mode === "throw" && (msg.includes("rollback failed") || !msg.includes("无法连接后端"))) fail("throw");
+}
+add("prov-hash-mismatch", "prov_hash", () => badPull("bad"));
+add("prov-http-404", "prov_hash", () => badPull("404"));
+add("prov-fresh-idempotent", "prov_fresh", () => freshProvision());
+add("login-check-false", "login_rb", () => loginFail("soft"));
+add("login-check-throw", "login_rb", () => loginFail("throw"));
+add("login-delete-500", "login_rb", () => loginFail("del"));
 
 async function pairedSnaps(runtimeDir, run) {
   const seen = new Set();
@@ -290,14 +372,15 @@ const metrics = {
   sample_count: results.length, loop_abort_rate: ratio("loop"), thinking_timeout_abort_rate: ratio("timeout"),
   tool_repair_success_rate: ratio("repair"), repeat_guard_block_rate: ratio("repeat"), usage_429_conversion_rate: ratio("quota"),
   ip_slot_429_normalize_rate: ratio("ip"), snapshot_fail_open_rate: ratio("snap_bad"),
+  provision_hash_reject_rate: ratio("prov_hash"), login_rollback_rate: ratio("login_rb"),
   backend_single_instance_drift: sum("backend", "spawnDrift"), pid_reconcile_drift: sum("pid", "leftover"),
   host_zero_write_drift: sum("snap", "mutations") + sum("snap_bad", "mutations"),
   field: results.map(({ name, bucket, ok, error }) => ({ name, bucket, ok, ...(error ? { error } : {}) })),
 };
 mkdirSync(join(root, ".local"), { recursive: true });
 writeFileSync(join(root, ".local", "field-metrics.json"), `${JSON.stringify(metrics, null, 2)}\n`);
-const edges = ["loop_abort_rate", "thinking_timeout_abort_rate", "tool_repair_success_rate", "repeat_guard_block_rate", "usage_429_conversion_rate", "ip_slot_429_normalize_rate", "snapshot_fail_open_rate"];
-const rules = [["sample_count >= 18", metrics.sample_count >= 18], ["backend_single_instance_drift == 0", metrics.backend_single_instance_drift === 0], ["pid_reconcile_drift == 0", metrics.pid_reconcile_drift === 0], ["host_zero_write_drift == 0", metrics.host_zero_write_drift === 0], ...edges.map((key) => [`${key} == 1.0`, metrics[key] === 1.0])];
+const edges = ["loop_abort_rate", "thinking_timeout_abort_rate", "tool_repair_success_rate", "repeat_guard_block_rate", "usage_429_conversion_rate", "ip_slot_429_normalize_rate", "snapshot_fail_open_rate", "provision_hash_reject_rate", "login_rollback_rate"];
+const rules = [["sample_count >= 21", metrics.sample_count >= 21], ["backend_single_instance_drift == 0", metrics.backend_single_instance_drift === 0], ["pid_reconcile_drift == 0", metrics.pid_reconcile_drift === 0], ["host_zero_write_drift == 0", metrics.host_zero_write_drift === 0], ...edges.map((key) => [`${key} == 1.0`, metrics[key] === 1.0])];
 const bad = rules.filter(([, ok]) => !ok).map(([rule]) => rule);
 const failed = results.filter((row) => !row.ok);
 if (bad.length || failed.length) {
@@ -307,7 +390,7 @@ if (bad.length || failed.length) {
   console.error(JSON.stringify({ sample_count: metrics.sample_count, ...Object.fromEntries(Object.entries(metrics).filter(([k]) => k !== "field")) }));
   process.exit(1);
 }
-const keys = ["sample_count", "loop_abort_rate", "thinking_timeout_abort_rate", "tool_repair_success_rate", "repeat_guard_block_rate", "usage_429_conversion_rate", "ip_slot_429_normalize_rate", "snapshot_fail_open_rate", "backend_single_instance_drift", "pid_reconcile_drift", "host_zero_write_drift"];
+const keys = ["sample_count", "loop_abort_rate", "thinking_timeout_abort_rate", "tool_repair_success_rate", "repeat_guard_block_rate", "usage_429_conversion_rate", "ip_slot_429_normalize_rate", "snapshot_fail_open_rate", "provision_hash_reject_rate", "login_rollback_rate", "backend_single_instance_drift", "pid_reconcile_drift", "host_zero_write_drift"];
 console.log(keys.map((key) => `${key}=${metrics[key]}`).join(" "));
 console.log(`field-verify ok cases=${results.length}`);
 process.exit(0);
