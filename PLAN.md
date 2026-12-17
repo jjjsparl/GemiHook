@@ -66,13 +66,13 @@
 
 ## Wave 5 — 插件入口与离线场验套件（并行 x2）
 
-- [ ] **T-09 Magpie 插件入口注册与模型/额度卡片适配**
+- [x] **T-09 Magpie 插件入口注册与模型/额度卡片适配**
   - **改动**：创建 `./index.mjs` 与 `test/plugin.test.mjs`，导出 `GeminiWebShellPlugin`（及默认导出），向 Magpie 注册 `provider.id = "gemini-web"`、`auth`（复用本地 18083 API Key 与账号元数据）、`models` 与 `usage` 卡片，并在插件初始化时异步非阻塞预热 `ensureBackend()`。预估 220 行。
   - **依赖**：`T-08`
   - **阅读**：`docs/spec.md`、`docs/architecture.md`、`AGENTS.md`
   - **验证**：`make test-plugin`；断言：① 插件初始化注册 `provider["gemini-web"]` 且 `auth.loader` 返回携带 `fetch` 的配置；② `provider.models` 遇 `unreachable` 时触发一次托管拉起并重试；③ `auth.usage` 返回标准化窗口结构且不泄露任何密钥。
 
-- [ ] **T-10 纯离线故障注入场验套件与指标对账**
+- [x] **T-10 纯离线故障注入场验套件与指标对账**
   - **改动**：创建 `test/field-verify.mjs`，构建纯离线 mock 18083 HTTP/SSE 与 mock 子进程验收矩阵（≥18 个用例，覆盖循环推理、思考超时、账号额度 502 满额转 429、本地 IP 限流 `429 ip_slot_full` 归一化含上游合法 Retry-After 原样透传与缺失回退 900000ms、成对快照 salt/完整性损坏整对重试与 fail-open 透传、可修复畸形工具 JSON 与不可修复保底透传、重复调用守卫、并发冷启动单实例、陈旧 PID 对账与宿主机目录零写核验），输出 `.local/field-metrics.json` 并校验全部契约阈值。预估 300 行。
   - **依赖**：`T-08`
   - **阅读**：`docs/spec.md`、`docs/contract.toml`、`docs/architecture.md`
