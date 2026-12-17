@@ -12,25 +12,25 @@
 
 ## Wave 2 — 核心无状态模块与流式治理（并行 x4）
 
-- [ ] **T-01 配置校验守卫与宿主机后端元数据只读解析**
+- [x] **T-01 配置校验守卫与宿主机后端元数据只读解析**
   - **改动**：创建 `lib/config.mjs` 与 `test/config.test.mjs`，实现 `requireCond`、`normalizeBaseURL`、`parseOptions`（全字段类型与数值区间校验，含 `runtimeDir`、`thinkingTimeoutMs <= requestTimeoutMs`、`maxRepeatToolCalls`、`defaultEffort`、`allowImages`、`ipSlotFullRetryAfterMs` 范围 `[1000, 3600000]` 默认 `900000` 且禁止二次夹紧）及 `readLocalBackendInfo`（只读解析 `config.json` 与 `secrets.json`，将 `pidFile`/`lockFile` 绑定到 `runtimeDir`，脱敏报错）。预估 210 行。
   - **依赖**：`T-00`
   - **阅读**：`docs/spec.md`、`AGENTS.md`
   - **验证**：`make test-config`；断言：① 默认选项完整（`ipSlotFullRetryAfterMs === 900000`）、`baseURL` 归一化为 `http://127.0.0.1:18083/v1` 且 `pidFile`/`lockFile` 均位于 `.local/`；② 非法协议、未知字段、`thinkingTimeoutMs > requestTimeoutMs` 或 `ipSlotFullRetryAfterMs` 越界立即抛错；③ `secrets.json` 损坏或缺失时报错信息绝不包含密钥片段。
 
-- [ ] **T-02 引用标记流式剥离与晚到推理丢弃**
+- [x] **T-02 引用标记流式剥离与晚到推理丢弃**
   - **改动**：创建 `lib/cite.mjs` 与 `test/cite.test.mjs`，实现 `stripCites`、`CiteFilter`、`citeStream`、`citeJSON` 与 `dropLateReasoning`（在正文输出前释放暂存推理尾，正文开始后丢弃晚到 `reasoning` / `reasoning_content`）。预估 260 行。
   - **依赖**：`T-00`
   - **阅读**：`docs/spec.md`、`docs/architecture.md`
   - **验证**：`make test-cite`；断言：① 跨 chunk 拆分的 `[cite: n]` 被完整剥离且不损伤正文与 JSON 参数；② 首个非空 `content` 到达前暂存推理尾先于正文释出；③ 正文输出后到达的晚到推理 chunk 被静默过滤，不影响 `finish_reason` 与 `[DONE]`。
 
-- [ ] **T-03 SSE 思考超时看门狗与推理循环滑动窗口治理**
+- [x] **T-03 SSE 思考超时看门狗与推理循环滑动窗口治理**
   - **改动**：创建 `lib/sse-guard.mjs` 与 `test/sse-guard.test.mjs`，实现 `PRE_HEADER`（HTTP 响应头/首字节发送前受 `requestTimeoutMs` 约束）/ `STREAMING_THINKING` / `STREAMING_CONTENT` 状态机、推理滑动窗口重复检测（`loopWindowLines` / `loopRepeatThreshold`）与 `thinkingTimeoutMs` 看门狗；流内触发时立即中止上游连接，输出含 `[thinking_loop_detected]` 或 `[thinking_timeout]` 的可读 chunk、`finish_reason: "stop"` 与 `data: [DONE]` 后关闭流。预估 280 行。
   - **依赖**：`T-00`
   - **阅读**：`docs/spec.md`、`tests/fixtures/real/sse-fault-streams.json`
   - **验证**：`make test-sse-guard`；断言：① 正常思考后转正文的流完整透传且计时器归零不误伤长正文；② 推理循环流在达到阈值后立刻中止上游并优雅下发 `[DONE]`；③ 纯心跳无正文流在 `thinkingTimeoutMs` 容差内主动终止并返回可读提示；④ 首字节/响应头到达前超时直接返回 `PRE_HEADER` 错误信号。
 
-- [ ] **T-04 双层工具调用 JSON 修复与围栏回落转换**
+- [x] **T-04 双层工具调用 JSON 修复与围栏回落转换**
   - **改动**：创建 `lib/tool-repair.mjs` 与 `test/tool-repair.test.mjs`，实现第一层 `tool_calls[].function.arguments` 修复（去 `[cite: n]`、去尾逗号、补全闭合引号/括号）与第二层 `content` 内 `tool_call` 代码围栏提取转换（同步将 `finish_reason` 改写为 `"tool_calls"`），支持非流式 JSON 与 SSE 流式在收到 `[DONE]` 时刷出暂存缓冲。预估 250 行。
   - **依赖**：`T-00`
   - **阅读**：`docs/spec.md`、`tests/fixtures/real/malformed-tool-calls.json`
@@ -38,7 +38,7 @@
 
 ## Wave 3 — 重复守卫、18083 托管与 429 额度转换（并行 x3）
 
-- [ ] **T-05 连续重复工具调用守卫与能力开关校验**
+- [x] **T-05 连续重复工具调用守卫与能力开关校验**
   - **改动**：创建 `lib/repeat-guard.mjs` 与 `test/repeat-guard.test.mjs`，扫描 `messages` 末尾连续 `assistant(tool_calls)` 签名（多并行调用按 `(name, canonicalJson)` 排序拼接，非合法 JSON 参数退化为去空白原串），达到 `maxRepeatToolCalls` 时不可变追加收尾系统约束；并实现 `allowTools === false` 与 `allowImages === false` 的 HTTP `400` 校验辅助。预估 190 行。
   - **依赖**：`T-00`
   - **阅读**：`docs/spec.md`、`docs/architecture.md`
