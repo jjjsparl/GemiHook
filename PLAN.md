@@ -86,7 +86,7 @@
   - **阅读**：`docs/spec.md`、`lib/config.mjs`、`index.mjs`
   - **验证**：`make test-provision`；断言：① 空数据目录首次调用创建 `config.json`、`secrets.json`（权限 0600、apiKey 以 `gw_` 开头且 64 hex）与二进制（`installed:true, verified:true`），再次调用幂等（`installed:false`，文件内容不变）；② 已存在的 `config.json`/`secrets.json`/二进制被原样保留，不覆盖（旧 secrets 缺 `adminToken` 仍可读、不报错、不覆盖；已有二进制哈希不符时不替换直接报 `provision stage: verify`）；③ 下载内容哈希不符或 HTTP 404 时拒绝落盘、旧二进制保留、临时文件清理、抛 `provision stage: download|verify` 错误且错误文本不含 `apiKey`/`adminToken`；④ `binaryAsset` 对未知平台抛可读错误；⑤ `index.mjs` 在数据目录为空且 `manageBackend:true` 时非阻塞触发 provision（注入 deps mock 验证被调用一次），`config.json` 损坏时不调用 provision 不覆盖。
 
-- [ ] **T-13 上架打包：商店元数据、README 与 LICENSE**
+- [x] **T-13 上架打包：商店元数据、README 与 LICENSE**
   - **改动**：修改 `package.json`（`name:"magpie-gemini-shell"`、`version:"0.2.0"`、移除 `private`、补 `description`/`license:"MIT"`/`keywords`/`repository`/`homepage`/`bugs`/`files`（`index.mjs`、`lib/`、`README.md`、`LICENSE`）/`engines.node>=22`/`scripts`（`test`、`field-verify`、`check`）/`magpie.icon`；保持零 `dependencies`），更新 `Makefile` 的 `check-scaffold` 断言匹配新版本 `0.2.0` 与新元数据，创建 `README.md`（中文为主，含功能概览、安装方式、首次使用三步：自动下载后端 → 无痕窗口复制 cookie 一键登录 → 选模型、配置项表与 spec §1 一一对应、已知局限、安全说明、致谢原版 `magpie-gemini-web`，文末附 `[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)`）与 `LICENSE`（MIT）。预估 200 行。
   - **依赖**：`T-10`、`T-12`
   - **阅读**：`docs/spec.md`、`docs/architecture.md`、`package.json`、`Makefile`、`AGENTS.md`
@@ -102,7 +102,7 @@
 
 ## Wave 8 — 场验指标扩展
 
-- [ ] **T-14 场验套件补充自举与登录缺陷注入指标**
+- [x] **T-14 场验套件补充自举与登录缺陷注入指标**
   - **改动**：修改 `test/field-verify.mjs`，新增 ≥3 个离线用例：① provision 下载内容哈希不符/HTTP 非 2xx 拒绝落盘并保留旧二进制、清理临时文件（计入 `provision_hash_reject_rate`）；② provision 空目录首启创建 config/secrets/二进制且幂等（计入 sample_count）；③ `importCookie` check `ok:false`、抛错与 DELETE 自身失败三种失败都触发 `DELETE` 回滚，DELETE 失败时错误仍保留原 check 原因并追加 `rollback failed` 且先剔除 cookie/adminToken/apiKey（计入 `login_rollback_rate`）；把 `provision_hash_reject_rate`、`login_rollback_rate` 写入 `.local/field-metrics.json` 并纳入契约阈值断言（9 项 edge_rules 全 1.0，sample_count ≥ 21）。预估 160 行。
   - **依赖**：`T-11`、`T-12`
   - **阅读**：`test/field-verify.mjs`
