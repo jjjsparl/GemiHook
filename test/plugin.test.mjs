@@ -71,6 +71,34 @@ test("models are keyed by real id, not array index", () => fixture(async (opts) 
   assert.equal(Object.values(models).every((m) => m.id && m.api && m.limit && m.capabilities && m.modalities), true);
 }));
 
+test("usage prefers live quota and falls back on reader failure", () => fixture(async (opts) => {
+  const live = [{ name: "5h", used: 37, resetsAt: "2099-01-01T00:00:00.000Z" }];
+  // quotaReader provided -> used first, usageReader must not be called
+  let fallbackCalls = 0;
+  const ok = await plug(opts, {
+    quotaReader: async () => live,
+    usageReader: async () => { fallbackCalls += 1; return [{ name: "old", used: 9, resetsAt: "2099-01-01T00:00:00.000Z" }]; },
+  });
+  const card = await ok.auth.usage(async () => ({ key: KEY, metadata: { email: "a@b.c" } }));
+  assert.deepEqual(card.windows, live);
+  assert.equal(fallbackCalls, 0);
+  assert.equal(card.user, "a@b.c");
+  // quotaReader throws -> fall back to usageReader
+  const bad = await plug(opts, {
+    quotaReader: async () => { throw new Error("quota down"); },
+    usageReader: async () => [{ name: "old", used: 9, resetsAt: "2099-01-01T00:00:00.000Z" }],
+  });
+  const card2 = await bad.auth.usage(async () => ({}));
+  assert.deepEqual(card2.windows, [{ name: "old", used: 9, resetsAt: "2099-01-01T00:00:00.000Z" }]);
+  // quotaReader empty -> fall back too
+  const empty = await plug(opts, {
+    quotaReader: async () => [],
+    usageReader: async () => [{ name: "old", used: 9, resetsAt: "2099-01-01T00:00:00.000Z" }],
+  });
+  const card3 = await empty.auth.usage(async () => ({}));
+  assert.deepEqual(card3.windows, [{ name: "old", used: 9, resetsAt: "2099-01-01T00:00:00.000Z" }]);
+}));
+
 test("usage windows never echo the api key", () => fixture(async (opts) => {
   const resetsAt = "2026-06-01T00:00:00.000Z";
   const plugin = await plug(opts, { usageReader: async () => [{ name: "5 hours", used: 40, resetsAt }] });

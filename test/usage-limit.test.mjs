@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   isIpSlotFullHint, isUsageLimitHint, maybeConvertUsageLimit, normalizeIpSlotFull,
-  parseRetryAfter, readUsageWindows,
+  parseRetryAfter, readUsageWindows, fetchBackendQuota,
 } from "../lib/usage-limit.mjs";
 
 const EARLY = "2099-01-01T00:00:00.000Z";
@@ -146,4 +146,23 @@ test("paired snapshot is read-only and corrupt wal fails open", async () => {
     rmSync(src, { recursive: true, force: true });
     rmSync(rt, { recursive: true, force: true });
   }
+});
+
+test("fetchBackendQuota reads quota buckets and converts unix reset", async () => {
+  const fetchFn = async (url, init) => {
+    assert.match(url, /\/admin\/api\/quota$/);
+    assert.equal(init.headers.Authorization, "Bearer ADMIN");
+    return new Response(JSON.stringify({ accounts: [{ buckets: [
+      { window: "5h", used_percent: 37, resets_at: 1797507505 },
+      { window: "weekly", used_percent: 12.07, resets_at: 1798022305 },
+      { window: "overage_credits", remaining: 20 },
+    ] }] }), { status: 200 });
+  };
+  const win = await fetchBackendQuota({ origin: "http://127.0.0.1:18083", adminToken: "ADMIN", fetchFn });
+  assert.deepEqual(win, [
+    { name: "5h", used: 37, resetsAt: new Date(1797507505 * 1000).toISOString() },
+    { name: "weekly", used: 12.07, resetsAt: new Date(1798022305 * 1000).toISOString() },
+  ]);
+  assert.equal((await fetchBackendQuota({ origin: "http://x", adminToken: "", fetchFn })), null);
+  assert.equal((await fetchBackendQuota({ origin: "http://x", adminToken: "ADMIN", fetchFn: async () => { throw new Error("down"); } })), null);
 });

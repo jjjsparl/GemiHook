@@ -2,7 +2,7 @@ import { parseOptions, readLocalBackendInfo, normalizeBaseURL } from "./lib/conf
 import { ensureBackend } from "./lib/backend-manager.mjs";
 import { ensureProvisioned } from "./lib/provision.mjs";
 import { forwardManaged, listModels } from "./lib/forward.mjs";
-import { readUsageWindows } from "./lib/usage-limit.mjs";
+import { readUsageWindows, fetchBackendQuota } from "./lib/usage-limit.mjs";
 import { parseCookieInput, importCookie, redact } from "./lib/login.mjs";
 
 const ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%234286f4'/%3E%3C/svg%3E";
@@ -235,9 +235,21 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
         let auth;
         try {
           auth = typeof getAuth === "function" ? await getAuth() : {};
-          const rawWindows = typeof deps.usageReader === "function"
-            ? await deps.usageReader(auth)
-            : readUsageWindows(info.dbPath, auth?.metadata ?? {}, opts.runtimeDir);
+          // Prefer live quota from the managed backend (Google-side percentages
+          // and reset times); fall back to the best-effort gemini.db snapshot.
+          let rawWindows = null;
+          try {
+            if (typeof deps.quotaReader === "function") {
+              rawWindows = await deps.quotaReader(auth);
+            } else if (info.origin && info.adminToken) {
+              rawWindows = await fetchBackendQuota({ origin: info.origin, adminToken: info.adminToken, fetchFn: deps.fetchImpl, timeoutMs: opts.requestTimeoutMs });
+            }
+          } catch { rawWindows = null; }
+          if (!rawWindows || (Array.isArray(rawWindows) && rawWindows.length === 0)) {
+            rawWindows = typeof deps.usageReader === "function"
+              ? await deps.usageReader(auth)
+              : readUsageWindows(info.dbPath, auth?.metadata ?? {}, opts.runtimeDir);
+          }
           const user = auth?.metadata?.user || auth?.metadata?.email || rawWindows?.user;
           const out = { windows: asWindows(rawWindows), signIn: "kept" };
           if (user) out.user = user;
