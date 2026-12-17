@@ -37,11 +37,24 @@ export function createPluginContext(info, opts, deps = {}) {
 }
 async function modelList(baseURL, apiKey, deps) {
   const res = await (deps.listModels ?? listModels)(baseURL, apiKey, deps);
+  let body;
   if (res && typeof res.json === "function") {
-    const body = await res.json();
-    return Array.isArray(body?.data) ? body.data : body;
+    body = await res.json();
+  } else {
+    body = res;
   }
-  return res && Array.isArray(res.data) ? res.data : res;
+  const entries = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : [];
+  // Magpie's plugin contract wants { [id]: { id, name, ... } }, not the raw
+  // OpenAI { data: [...] } array. Handing it an array makes Magpie register
+  // placeholder ids like gemini-web/0..22, which the backend rejects (400).
+  const out = {};
+  for (const entry of entries) {
+    const id = String(entry?.id ?? "").trim();
+    if (!id || Object.hasOwn(out, id)) continue;
+    const model = { ...entry, id, name: String(entry?.name ?? entry?.display_name ?? id) };
+    out[id] = model;
+  }
+  return out;
 }
 function asWindows(value) {
   const list = Array.isArray(value) ? value : value?.windows;

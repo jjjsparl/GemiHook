@@ -45,8 +45,26 @@ test("models unreachable triggers one ensure and retries", () => fixture(async (
   assert.equal(ensures - warmed, 1);
   assert.ok(ensures >= 1);
   assert.equal(calls, 2);
-  assert.deepEqual(models, [{ id: "gemini-2.5-flash" }]);
+  assert.deepEqual(models, { "gemini-2.5-flash": { id: "gemini-2.5-flash", name: "gemini-2.5-flash" } });
 }));
+test("models are keyed by real id, not array index", () => fixture(async (opts) => {
+  const deps = {
+    fetchImpl: async () => new Response(JSON.stringify({ data: [
+      { id: "gemini-4-neon", name: "Gemini 4 Neon", description: "fast" },
+      { id: "gemini-4-hydrogen-thinking", object: "model" },
+      { id: "" },
+      { id: "gemini-4-neon" },
+    ] }), { status: 200 }),
+  };
+  const plugin = await plug(opts, deps);
+  const models = await plugin.provider.models({}, { auth: { apiKey: KEY } });
+  assert.deepEqual(Object.keys(models), ["gemini-4-neon", "gemini-4-hydrogen-thinking"]);
+  assert.equal(models["gemini-4-neon"].name, "Gemini 4 Neon");
+  assert.equal(models["gemini-4-neon"].description, "fast");
+  assert.equal(models["gemini-4-hydrogen-thinking"].name, "gemini-4-hydrogen-thinking");
+  assert.equal(Object.values(models).every((m) => m.id), true);
+}));
+
 test("usage windows never echo the api key", () => fixture(async (opts) => {
   const resetsAt = "2026-06-01T00:00:00.000Z";
   const plugin = await plug(opts, { usageReader: async () => [{ name: "5 hours", used: 40, resetsAt }] });
