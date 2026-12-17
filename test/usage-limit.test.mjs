@@ -66,7 +66,9 @@ test("hints, retry-after parse, and ip slot passthrough", async () => {
     assert.equal(body.error.param, null);
     assert.match(body.error.message, /本地直连 IP/);
     assert.match(body.error.message, /代理池/);
-    assert.match(body.error.message, /不要重复重试/);
+    assert.match(body.error.message, /不是 Google 账号额度/);
+    assert.match(body.error.message, /per_ip_rph/);
+    assert.match(body.error.message, /重复重试/);
     assert.equal(res.bodyUsed, false);
     assert.equal(body.error.code === "usage_limit_reached", false);
   }
