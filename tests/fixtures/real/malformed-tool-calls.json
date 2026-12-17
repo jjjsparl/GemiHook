@@ -1,0 +1,9 @@
+[
+{"id":"cite-in-arguments","kind":"arguments_cite","repairable":true,"expectedName":"search_web","input":{"tool_calls":[{"id":"call_cite","type":"function","function":{"name":"search_web","arguments":"{\"query\":\"tide table [cite: 3]\"}"}}]}},
+{"id":"trailing-comma","kind":"arguments_trailing_comma","repairable":true,"expectedName":"lookup_place","input":{"tool_calls":[{"id":"call_comma","type":"function","function":{"name":"lookup_place","arguments":"{\"city\":\"hangzhou\",\"limit\":2,}"}}]}},
+{"id":"unclosed-quote","kind":"arguments_unclosed_quote","repairable":true,"expectedName":"echo_text","input":{"tool_calls":[{"id":"call_quote","type":"function","function":{"name":"echo_text","arguments":"{\"text\":\"hello"}}]}},
+{"id":"unclosed-brackets","kind":"arguments_unclosed_brackets","repairable":true,"expectedName":"sum_nums","input":{"tool_calls":[{"id":"call_brackets","type":"function","function":{"name":"sum_nums","arguments":"{\"nums\":[1,2,3}"}}]}},
+{"id":"fence-fallback","kind":"content_tool_call_fence","repairable":true,"expectedName":"get_weather","input":{"content":"```tool_call\n{\"name\":\"get_weather\",\"arguments\":{\"city\":\"shanghai\",}}\n```","finish_reason":"stop"}},
+{"id":"fence-with-cite","kind":"content_tool_call_fence","repairable":true,"expectedName":"read_note","input":{"content":"```tool_call\n{\"name\":\"read_note\",\"arguments\":{\"ref\":\"see [cite: 7]\"}\n```","finish_reason":"stop"}},
+{"id":"unrepairable-garbage","kind":"unrepairable","repairable":false,"input":{"tool_calls":[{"id":"call_broken","type":"function","function":{"name":"broken_call","arguments":"<<<not-json \u0000\u0001>>>"}}],"content":"```tool_call\n\u0000\u0001\u0002\n```","finish_reason":"stop"}}
+]

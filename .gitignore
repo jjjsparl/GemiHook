@@ -1,0 +1,8 @@
+.local/
+archive/
+*.tgz
+node_modules/
+.apipe/
+.alma-snapshots/
+.afield/
+tmp/

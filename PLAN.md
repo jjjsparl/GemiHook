@@ -4,7 +4,7 @@
 
 ## Wave 1 — 脚手架与脱敏离线夹具
 
-- [ ] **T-00 项目脚手架、Makefile 验证入口与脱敏真实夹具**
+- [x] **T-00 项目脚手架、Makefile 验证入口与脱敏真实夹具**
   - **改动**：创建 `package.json`（ESM `type: "module"`、`engines.node >= 22`、Magpie icon 与元数据）、`Makefile`（封装各模块 `node --test` 与 `field-verify` 目标）、`.gitignore`（忽略 `.local/`、`archive/`、`*.tgz`、`node_modules/`），并落盘脱敏离线夹具 `tests/fixtures/real/malformed-tool-calls.json`（≥6 条：含 `[cite: n]` 污染、尾逗号、未闭合引号/括号、围栏回落与不可修复损坏载荷）与 `tests/fixtures/real/sse-fault-streams.json`（≥6 条：含正常流、推理循环流、静默心跳超时流、晚到推理流）。预估 180 行。
   - **依赖**：无
   - **阅读**：`AGENTS.md`、`docs/contract.toml`
