@@ -1,15 +1,26 @@
 {
   "name": "magpie-gemini-shell",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
   "type": "module",
-  "description": "Magpie local plugin shell for the offline gemini-web provider.",
+  "description": "Magpie local plugin for Gemini Web with streaming guard, tool-call repair, usage 429 conversion and backend provisioning.",
+  "license": "MIT",
+  "keywords": ["magpie-plugin", "magpie", "gemini", "gemini-web", "openai-compatible"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jjjsparl/magpie-gemini-shell.git"
+  },
+  "homepage": "https://github.com/jjjsparl/magpie-gemini-shell.git#readme",
+  "bugs": {
+    "url": "https://github.com/jjjsparl/magpie-gemini-shell/issues"
+  },
+  "files": ["index.mjs", "lib/", "README.md", "LICENSE"],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "test": "node --test test/",
-    "field-verify": "node test/field-verify.mjs"
+    "field-verify": "node test/field-verify.mjs",
+    "check": "make check"
   },
   "magpie": {
     "maxConcurrency": 2,
