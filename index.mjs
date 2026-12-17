@@ -1,5 +1,6 @@
 import { parseOptions, readLocalBackendInfo } from "./lib/config.mjs";
 import { ensureBackend } from "./lib/backend-manager.mjs";
+import { ensureProvisioned } from "./lib/provision.mjs";
 import { forwardManaged, listModels } from "./lib/forward.mjs";
 import { readUsageWindows } from "./lib/usage-limit.mjs";
 
@@ -47,19 +48,34 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
   const { raw, apiKey: optKey, deps } = splitOptions(options, depsArg);
   const opts = parseOptions(raw);
   let info;
+  let readErr;
   try { info = readLocalBackendInfo(opts.backendDataDir, opts.runtimeDir); }
-  catch (err) {
-    if (!optKey) throw new Error(redact(err?.message || err, [optKey]));
-    info = { origin: opts.baseURL.replace(/\/v1$/, ""), baseURL: opts.baseURL, apiKey: optKey, binPath: "", pidFile: "", lockFile: "", dbPath: "" };
+  catch (err) { readErr = err; }
+  if (!info) {
+    if (!optKey && opts.manageBackend !== true) throw new Error(redact(readErr?.message || readErr, [optKey]));
+    info = { origin: opts.baseURL.replace(/\/v1$/, ""), baseURL: opts.baseURL, apiKey: optKey || "", binPath: "", pidFile: "", lockFile: "", dbPath: "" };
   }
-  if (optKey) info = { ...info, apiKey: optKey };
+  if (optKey) info.apiKey = optKey;
   const baseURL = Object.hasOwn(raw, "baseURL") ? opts.baseURL : (info.baseURL || opts.baseURL);
   const ctx = createPluginContext(info, opts, deps);
-  const secret = [info.apiKey, optKey];
+  const secret = [info.apiKey, info.adminToken, optKey];
   if (opts.manageBackend === true) {
-    Promise.resolve().then(() => ctx.kick()).catch((err) => {
-      console.error(`[gemini-web] ${redact(err?.message || err, secret)}`);
-    });
+    const fail = (err) => console.error(`[gemini-web] ${redact(err?.message || err, secret)}`);
+    const broken = /invalid JSON in config\.json/.test(String(readErr?.message ?? ""));
+    if (!readErr) Promise.resolve().then(() => ctx.kick()).catch(fail);
+    else if (broken) fail(readErr);
+    else {
+      const provision = deps.ensureProvisionedFn ?? ensureProvisioned;
+      Promise.resolve().then(async () => {
+        await provision(opts.backendDataDir, { ...deps, platform: deps.platform ?? process.platform, arch: deps.arch ?? process.arch });
+        const next = readLocalBackendInfo(opts.backendDataDir, opts.runtimeDir);
+        Object.assign(info, next);
+        if (optKey) info.apiKey = optKey;
+        secret[0] = info.apiKey;
+        secret[1] = info.adminToken;
+        await ctx.kick();
+      }).catch(fail);
+    }
   }
   const credOf = (auth) => ({
     apiKey: auth?.key ?? auth?.apiKey ?? info.apiKey,
