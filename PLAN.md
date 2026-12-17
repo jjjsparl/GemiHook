@@ -94,7 +94,7 @@
 
 ## Wave 7 — 零配置首启登录
 
-- [ ] **T-12 Cookie 校验入库与插件 auth 一键登录流程**
+- [x] **T-12 Cookie 校验入库与插件 auth 一键登录流程**
   - **改动**：创建 `lib/login.mjs` 与 `test/login.test.mjs`，并修改 `Makefile`（`TESTS` 增加 `test-login`）与 `./index.mjs` 的 `auth.methods`：新增 `parseCookieInput`（支持 cookie 请求头 / `cookie:` 前缀 / 首尾引号、DevTools tab 行、Cookie-Editor JSON 数组、`{cookie, authuser}`；校验 `REQUIRED_COOKIES = SID,HSID,SSID,APISID,SAPISID,__Secure-1PSID,OSID`，缺失逐项列出；名字正则与值禁控制字符/分号；同名取首；`authuser` 0..9 否则抛错；错误消息不含 cookie 值）、`adminCall`（`Authorization: Bearer <adminToken>`、超时 `AbortSignal.timeout`、非 2xx 抛后端 error 字段、超时给可读文案、脱敏）、`importCookie`（`POST /admin/api/cookies` 拿整数 id → `POST /admin/api/cookies/<id>/check`；`ok !== true` 或抛错尽力 `DELETE /admin/api/cookies/<id>` 回滚后抛可读错误；成功返回 `{id, detail}`）；`./index.mjs` 新增 oauth 方法「一键配置本地 Gemini Web（推荐）」（prompts `authuser` 可选；`authorize` 整体包 try/catch（异常也返回脱敏 `{type:"failed", error}`），`ensureProvisioned`（下载带 `downloadTimeoutMs` 120s）+ `ensureBackend` + 重读 info（`manageBackend` 时，总时限 ≤180s），返回 `{url:"https://gemini.google.com/app", method:"code", instructions: 无痕窗口取 Cookie 步骤（含必须含 OSID、直接关窗口别点退出）, callback(code){ parseCookieInput → importCookie → {type:"success", key: info.apiKey, metadata:{baseURL, account: id}}；失败 {type:"failed", error: 脱敏}}}`）与 api 方法「连接已有后端（地址 + API key）」（`normalizeBaseURL(inputs.baseURL || baseURL)`），保留原有 api 方法与 loader/usage/models 行为。预估 320 行。
   - **依赖**：`T-09`、`T-11`
   - **阅读**：`index.mjs`、`lib/provision.mjs`
