@@ -8,7 +8,7 @@ Magpie 本地插件（npm 包名仍为 `magpie-gemini-shell`）：接管 Gemini 
 - 思考循环熔断与思考超时（客户端 abort）。
 - 工具调用 JSON 双层修复（`tool_calls` 参数与 content 围栏）。
 - 连续重复工具调用守卫。
-- 账号额度耗尽 `502→429`，以及本地 IP 限流归一化为 `429 ip_slot_full`。后者是后端对每 IP 设的 RPM/RPH 请求槽（默认 80 RPH），不是 Google 账号额度，弹窗会写明缘由与可选项（等待 / 换 IP / 调 `per_ip_rph` / 加代理池）。
+- 账号额度耗尽 `502→429`，以及本地 IP 限流归一化为 `429 ip_slot_full`。后者是后端对每 IP 设的 RPM/RPH 请求槽（默认 80 RPH），不是 Google 账号额度，弹窗会写明缘由与可选项（等待 / 换 IP / 调 `per_ip_rph` / 加代理池）。供应商/账号卡还会多出两行 `本机 IP 槽 RPH/RPM（…）`（如 `1/80 每小时 · 非账号额度`），取自后端 `/admin/api/usage`，以 `aside` 窗口呈现——只上卡片显示、不参与智能路由，也绝不当账号额度。
 - 托管 `127.0.0.1:18083` 本地 `gemini-web2api-go` 后端。
 - 成对一致性快照只读查询额度（`gemini.db`）。
 

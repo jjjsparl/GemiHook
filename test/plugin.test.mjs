@@ -172,3 +172,23 @@ test("ensure reject still retries models once and redacts", () => fixture(async 
   });
   assert.equal(calls, 2);
 }));
+
+test("usage appends local-IP slot windows via slotReader", () => fixture(async (opts) => {
+  const slot = { name: "\u672c\u673a IP \u69fd RPH", used: 5, aside: true, display: "4/80" };
+  const live = [{ name: "5h", used: 37, resetsAt: "2099-01-01T00:00:00.000Z" }];
+  const plugin = await plug(opts, {
+    quotaReader: async () => live,
+    slotReader: async () => [slot],
+  });
+  const card = await plugin.auth.usage(async () => ({ key: KEY }));
+  assert.deepEqual(card.windows, [...live, slot]);
+  assert.equal(card.windows[1].aside, true);
+  assert.equal(JSON.stringify(card).includes(KEY), false);
+  // slotReader failure is non-fatal: quota windows still returned
+  const bad = await plug(opts, {
+    quotaReader: async () => live,
+    slotReader: async () => { throw new Error("slot down"); },
+  });
+  const card2 = await bad.auth.usage(async () => ({}));
+  assert.deepEqual(card2.windows, live);
+}));

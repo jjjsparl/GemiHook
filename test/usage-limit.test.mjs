@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  isIpSlotFullHint, isUsageLimitHint, maybeConvertUsageLimit, normalizeIpSlotFull,
+  isIpSlotFullHint, isUsageLimitHint, maybeConvertUsageLimit, normalizeIpSlotFull, fetchBackendSlotUsage,
   parseRetryAfter, readUsageWindows, fetchBackendQuota,
 } from "../lib/usage-limit.mjs";
 
@@ -167,4 +167,21 @@ test("fetchBackendQuota reads quota buckets and converts unix reset", async () =
   ]);
   assert.equal((await fetchBackendQuota({ origin: "http://x", adminToken: "", fetchFn })), null);
   assert.equal((await fetchBackendQuota({ origin: "http://x", adminToken: "ADMIN", fetchFn: async () => { throw new Error("down"); } })), null);
+});
+
+test("fetchBackendSlotUsage renders per-IP slots as aside windows", async () => {
+  const fetchFn = async (url, init) => {
+    assert.match(url, /\/admin\/api\/usage$/);
+    assert.equal(init.headers.Authorization, "Bearer ADMIN");
+    return new Response(JSON.stringify({ items: [
+      { name: "\u76f4\u8fde", rph: 4, limit_rph: 80, rpm: 1, limit_rpm: 30, limit_concurrent: 5 },
+    ] }), { status: 200 });
+  };
+  const wins = await fetchBackendSlotUsage({ origin: "http://127.0.0.1:18083", adminToken: "ADMIN", fetchFn });
+  assert.deepEqual(wins, [
+    { name: "\u672c\u673a IP \u69fd RPH\uff08\u76f4\u8fde\uff09", used: 5, aside: true, display: "4/80 \u6bcf\u5c0f\u65f6 \u00b7 \u975e\u8d26\u53f7\u989d\u5ea6" },
+    { name: "\u672c\u673a IP \u69fd RPM\uff08\u76f4\u8fde\uff09", used: 3.3, aside: true, display: "1/30 \u6bcf\u5206\u949f \u00b7 \u975e\u8d26\u53f7\u989d\u5ea6" },
+  ]);
+  assert.equal((await fetchBackendSlotUsage({ origin: "http://x", adminToken: "", fetchFn })), null);
+  assert.equal((await fetchBackendSlotUsage({ origin: "http://x", adminToken: "ADMIN", fetchFn: async () => { throw new Error("down"); } })), null);
 });

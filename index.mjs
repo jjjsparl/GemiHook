@@ -2,7 +2,7 @@ import { parseOptions, readLocalBackendInfo, normalizeBaseURL } from "./lib/conf
 import { ensureBackend } from "./lib/backend-manager.mjs";
 import { ensureProvisioned } from "./lib/provision.mjs";
 import { forwardManaged, listModels } from "./lib/forward.mjs";
-import { readUsageWindows, fetchBackendQuota } from "./lib/usage-limit.mjs";
+import { readUsageWindows, fetchBackendQuota, fetchBackendSlotUsage } from "./lib/usage-limit.mjs";
 import { parseCookieInput, importCookie, redact } from "./lib/login.mjs";
 
 const ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%234286f4'/%3E%3C/svg%3E";
@@ -252,6 +252,16 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
           }
           const user = auth?.metadata?.user || auth?.metadata?.email || rawWindows?.user;
           const out = { windows: asWindows(rawWindows), signIn: "kept" };
+          // Add the backend's local-IP request-slot usage as aside windows: it renders
+          // as a bar on the provider card but is never used by smart routing.
+          try {
+            let slots = null;
+            if (typeof deps.slotReader === "function") slots = await deps.slotReader(auth);
+            else if (info.origin && info.adminToken) {
+              slots = await fetchBackendSlotUsage({ origin: info.origin, adminToken: info.adminToken, fetchFn: deps.fetchImpl, timeoutMs: opts.requestTimeoutMs });
+            }
+            if (Array.isArray(slots) && slots.length) out.windows = [...out.windows, ...slots];
+          } catch { /* slot usage is best-effort; never break the quota card */ }
           if (user) out.user = user;
           return out;
         } catch (err) {
