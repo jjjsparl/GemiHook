@@ -1,6 +1,6 @@
-# magpie-gemini-shell
+# GemiHook
 
-Magpie 本地插件：接管 Gemini Web（`gemini-web`）转发层，带流式守卫、工具调用修复、额度 429 归一化与本地后端自举。
+Magpie 本地插件（npm 包名仍为 `magpie-gemini-shell`）：接管 Gemini Web（`gemini-web`）转发层，带流式守卫、工具调用修复、额度 429 归一化与本地后端自举。
 
 ## 功能概览
 
@@ -14,7 +14,7 @@ Magpie 本地插件：接管 Gemini Web（`gemini-web`）转发层，带流式�
 
 ## 安装
 
-在 Magpie 插件市场搜索 `magpie-gemini-shell` 安装，也可以用本地 `.tgz` 或本地路径安装。
+在 Magpie 插件市场搜索 `magpie-gemini-shell` 安装，也可以用本仓库的 Release `.tgz` 或本地路径安装。本仓库对应插件包 `magpie-gemini-shell`，仓库名 GemiHook。
 
 ## 首次使用
 
@@ -44,6 +44,16 @@ Magpie 本地插件：接管 Gemini Web（`gemini-web`）转发层，带流式�
 | `allowTools` | `true` | 允许 tools；为 false 且请求带 tools 时返回 400 |
 | `allowImages` | `true` | 允许图片；为 false 且请求带图片时返回 400 |
 | `ipSlotFullRetryAfterMs` | `900000` | 上游 429 ip_slot_full 的 Retry-After 缺失或非法时的回退（15 分钟） |
+
+## 开发 / 自检
+
+```bash
+make check          # scaffold 校验 + 11 组单测 + field-verify
+npm test            # 仅单测
+npm run field-verify
+```
+
+Node.js `>=22`，零第三方运行时依赖。
 
 ## 已知局限
 

@@ -7,11 +7,11 @@
   "keywords": ["magpie-plugin", "magpie", "gemini", "gemini-web", "openai-compatible"],
   "repository": {
     "type": "git",
-    "url": "https://github.com/jjjsparl/magpie-gemini-shell.git"
+    "url": "https://github.com/jjjsparl/GemiHook.git"
   },
-  "homepage": "https://github.com/jjjsparl/magpie-gemini-shell.git#readme",
+  "homepage": "https://github.com/jjjsparl/GemiHook.git#readme",
   "bugs": {
-    "url": "https://github.com/jjjsparl/magpie-gemini-shell/issues"
+    "url": "https://github.com/jjjsparl/GemiHook/issues"
   },
   "files": ["index.mjs", "lib/", "README.md", "LICENSE"],
   "engines": {
