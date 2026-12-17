@@ -8,7 +8,7 @@
 export interface PluginOptions {
   baseURL: string;            // 默认 "[http://127.0.0.1:18083/v1](http://127.0.0.1:18083/v1)"，仅允许 loopback 或显式合法 HTTP(S) URL
   manageBackend: boolean;     // 默认 true
-  backendDataDir: string;     // 默认 "~/.local/share/magpie-gemini-web"（严格只读，禁止写入）
+  backendDataDir: string;     // 默认 "~/.local/share/magpie-gemini-web"（既有安装只读：快照与 backend-manager 零写入；仅首次缺失文件时 provision 可创建，见 §2.9）
   runtimeDir: string;         // 默认 ".local"（插件自身运行态目录，存放 backend.pid 与锁文件）
   thinkingTimeoutMs: number;  // 默认 90000，合法范围 [5000, 600000]
   requestTimeoutMs: number;   // 默认 180000，合法范围 [10000, 600000]
@@ -28,6 +28,7 @@ export interface LocalBackendInfo {
   origin: string;             // e.g. "[http://127.0.0.1:18083](http://127.0.0.1:18083)"
   baseURL: string;            // e.g. "[http://127.0.0.1:18083/v1](http://127.0.0.1:18083/v1)"
   apiKey: string;             // 来自 secrets.json，严禁写入日志
+  adminToken?: string;        // 可选：secrets.json 含 adminToken 时读出（供 admin API 鉴权，严禁写入日志/错误）；旧 secrets 可能缺此项
   binPath: string;            // <backendDataDir>/bin/gemini-web2api-go.exe（只读可执行）
   pidFile: string;            // <runtimeDir>/backend.pid（落插件自身运行态目录，绝不写宿主机数据目录）
   lockFile: string;           // <runtimeDir>/backend.lock（跨进程互斥锁文件）
@@ -58,6 +59,25 @@ export interface RepeatGuardOutcome {
   repeatCount: number;
   signature: string;
   action: "pass" | "inject_stop_hint";
+}
+
+export interface ProvisionResult {
+  installed: boolean;         // 本次是否新写入了二进制
+  verified: boolean;          // 磁盘二进制 SHA-256 与固定清单一致
+  version: string;            // 固定后端版本（如 "4.35.0-magpie.1"）
+  binPath: string;            // <dataDir>/bin/gemini-web2api-go(.exe)
+  createdConfig: boolean;     // 本次是否新建了 config.json
+  createdSecrets: boolean;    // 本次是否新建了 secrets.json
+}
+
+export interface ParsedCookie {
+  cookie: string;             // 规范化 "k=v; k=v" 头字符串
+  authuser: number;           // 默认 0，范围 0..9
+}
+
+export interface LoginResult {
+  id: number;                 // 后端账号池中的账号 id
+  detail: string;             // 后端 check 返回的可读说明
 }
 ```
 
@@ -121,6 +141,39 @@ export interface RepeatGuardOutcome {
 - `forwardManaged`：应用 `defaultEffort`（仅当请求未显式指定 `reasoning_effort`）、执行 `repeat-guard` 与 `allowTools`/`allowImages` 校验、转发至 `18083`；命中 `unreachable` 且 `manageBackend === true` 时触发单次 `ensureBackend` 并重试；串联 `maybeConvertUsageLimit` 与 `sse-guard → cite → dropLateReasoning → tool-repair` 管线。
 - `./index.mjs`：导出 `GeminiWebShellPlugin`（及默认导出），向 Magpie 注册 `provider.id = "gemini-web"`、`models`、`auth`（复用本地 18083 key）与 `usage` 卡片，启动时非阻塞预热 `ensureBackend()`。
 
+### 2.9 `lib/provision.mjs`（新机后端自举：下载校验 + 数据目录初始化）
+让**没装过原版插件的商店新用户**也能开箱即用：在 `backendDataDir` 不存在/缺文件时自动补齐，然后交给 `backend-manager` 托管启动。
+- `BACKEND_RELEASE`（`lib/backend-release.json`，随包携带的固定清单）：`version`、`repository`、`tag`、`binaries`（`darwin-arm64` / `darwin-x64` / `linux-x64` / `linux-arm64` / `win32-x64` / `win32-arm64` 各自 `asset` + `sha256`），固定版本 `4.35.0-magpie.1`（与原版插件编译产物一致，来源 `BUKOWSKIREAL/magpie-gemini-web` release `backend-v4.35.0-magpie.1`）。
+- `sha256File(path)`：流式/一次性 `createHash("sha256")` 计算文件哈希（64 位小写 hex）。
+- `binaryAsset(platform, arch, manifest)`：返回 `{ url, sha256, asset }`；不支持的平台对立即抛可读错误（含可用平台列表）。
+- `ensureProvisioned(dataDir, options = {})`：幂等，**只操作 `dataDir`**（这是新机首次安装，允许写入；已有文件一律不覆盖）：
+  1. **先只读预检**：若 `config.json`、`secrets.json` 与二进制三者均存在且有效（配置 host/port 合法、secrets 有 apiKey、二进制 SHA-256 匹配清单）→ 直接返回 `{ installed: false, verified: true, createdConfig: false, createdSecrets: false }`，**不执行任何 `mkdirSync`/`chmod`/写入**。否则 `mkdirSync(dataDir, { recursive: true, mode: 0o700 })` 与 `dataDir/bin`（仅在 dataDir 或 bin 尚不存在时创建）。
+  2. `config.json` 不存在 → 写入 `{ host: "127.0.0.1", port: 18083, log_requests: false, multi_turn: false, temporary_chat: true, strict_model: true }`（`createdConfig: true`）；已存在 → 只读解析校验（host 非 `127.0.0.1` / port 非法 → 抛错，不擅自改写；缺失 `strict_model` 等字段不作要求）。
+  3. `secrets.json` 不存在 → 生成 `{ apiKey: "gw_" + randomBytes(32).hex, adminToken: randomBytes(32).hex }`，`mode: 0o600` 写入（`createdSecrets: true`）；已存在 → 只读校验 `apiKey` 为非空字符串即视为可用（`adminToken` 可选，缺失时为 undefined），绝不覆盖已有文件。
+  4. 二进制 `bin/gemini-web2api-go(.exe)`：存在且 `sha256File` 等于清单 → 通过（`installed: false, verified: true`）；**已存在但哈希不符 → 绝不替换，直接抛 `provision stage: verify` 可读错误**（保留旧文件原样）；不存在 → 用 `options.fetchFn ?? fetch`（带 `AbortSignal.timeout(options.downloadTimeoutMs ?? 120000)`）下载到 `bin/*.tmp-<random>`，先校验 HTTP 2xx 与 SHA-256，哈希不符/非 2xx/超时 → 删除临时文件并抛可读错误（不留半截文件、不碰已有文件）；通过后 `renameSync` 原子落盘 + `chmod 0o700`（`installed: true, verified: true`）。**已有 `config.json`、`secrets.json`、二进制三者齐全且有效时，`ensureProvisioned` 对 `dataDir` 零写入**（只读检查）。
+  5. 任一步失败 → 本轮新创建的 `config.json`/`secrets.json` 保留（无害且幂等），抛带阶段信息（`provision stage: config|secrets|download|verify`）的错误；错误信息绝不含 `apiKey`/`adminToken`。
+  6. 返回 `ProvisionResult`。
+- `readLocalBackendInfo` 需要能读 `adminToken`：`LocalBackendInfo` 增加可选 `adminToken` 字段（`secrets.json` 含 `adminToken` 时读出，缺失不报错、为 undefined；用于 admin API 鉴权；绝不允许出现在错误消息或日志里）。登录流程拿不到 `adminToken` 时返回脱敏的「secrets.json 缺少 adminToken，请在 18083 admin 页管理」可读错误，禁止自动改写 secrets.json。
+- 插件启动入口（`./index.mjs`）：当 `manageBackend === true` 且 `readLocalBackendInfo` 失败（`config.json`/`secrets.json` 不存在）→ 先异步非阻塞 `ensureProvisioned(backendDataDir, …)`，成功后重新读取 info 并 `ensureBackend`；不阻塞插件对象返回。`config.json` 存在但内容损坏 → 不自动覆盖，日志报脱敏后的可读错误。
+
+### 2.10 `lib/login.mjs` + `./index.mjs` auth（零配置首启登录）
+- `parseCookieInput(input)`：接受 (a) 完整 Cookie 请求头（可带 `cookie:` 前缀、首尾引号）、(b) DevTools Application 面板逐行 tab 分隔（name, value, domain, …，只保留 `google.com` / `gemini.google.com` 域）、(c) Cookie-Editor 风格 JSON 数组 `[{name,value,domain}]`、(d) `{cookie, authuser}` 对象；返回 `ParsedCookie`。
+  - 必须含 `REQUIRED_COOKIES = ['SID','HSID','SSID','APISID','SAPISID','__Secure-1PSID','OSID']`，缺任一项抛可读错误并列出缺失项（中文提示：从 Network 面板复制 gemini.google.com 请求的完整 cookie 行）；cookie 名须匹配 `/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/`，值不得含控制字符或 `;`；同名取第一个；`authuser` 默认 0，仅接受 `0..9` 整数或数字字符串（`/u/N/app` 的 N），非法抛错。
+  - 规范化输出 `k=v; k=v`；错误消息绝不包含 cookie 值。
+- `adminCall(origin, adminToken, method, path, body, options)`：`Authorization: Bearer <adminToken>`，`AbortSignal.timeout(options.timeoutMs ?? 60000)`，返回解析后的 JSON；HTTP 非 2xx → 抛带后端 `error` 字段的可读错误；超时 → 抛「后端 N 秒内没完成检测，多半连不上 Google」；`adminToken` 不得出现在错误消息中。
+- `importCookie(origin, adminToken, parsed, options = {})` → `POST <origin>/admin/api/cookies`，body `{ label: options.label ?? "Magpie <YYYY-MM-DD>", cookie: parsed.cookie, note: "Added by Magpie one-click setup", authuser: parsed.authuser }`；必须拿到整数 `id`（否则抛错）；随后 `POST <origin>/admin/api/cookies/<id>/check`；check 失败/`ok !== true`/抛错 → 尽力 `DELETE <origin>/admin/api/cookies/<id>` 回滚，再抛可读原因（保留 `detail`）。**DELETE 失败不得盖住原始 check 原因**：错误消息 = 脱敏后的原 check 原因 + `; rollback failed`；所有错误消息先剔除 cookie 值、`adminToken` 与 `apiKey`。成功返回 `LoginResult`。
+- `./index.mjs` auth 增补（保留现有 `api` 方法）：
+  1. **oauth「一键配置本地 Gemini Web（推荐）」**：`prompts` 为 `[{ type:"text", key:"authuser", placeholder:"0" }]`（可选账号索引）；`authorize(inputs)`：**整个 authorize 包在 try/catch 内，任何异常都返回 `{ type:"failed", error: 脱敏后的可读消息 }`，绝不把含密钥/原始异常对象抛给 Magpie**；若 `manageBackend` → `await ensureProvisioned`（下载带 `downloadTimeoutMs`，默认 120s 上限）+ `await ensureBackend`（受 `readyTimeoutMs` 15s 上限）+ 重新读取 info，**authorize 总时限 ≤ 180s**；超时/失败返回 `{ type:"failed", error }` 让用户重试而非卡死 10 分钟连接。成功返回 `{ url: "https://gemini.google.com/app", method: "code", instructions: 中文无痕窗口取 Cookie 步骤（含必须含 OSID、直接关闭无痕窗口不要点退出登录）, callback(code) { parseCookieInput(code) → importCookie → 返回 { type:"success", key: info.apiKey, metadata: { baseURL, account: id, email? } } ；任何失败返回 { type:"failed", error: 脱敏后的可读消息 } } }`。
+  2. **api「连接已有后端（地址 + API key）」**：authorize 返回 `{ type:"success", key: inputs.key, metadata:{ baseURL: normalizeBaseURL(inputs.baseURL || 选值) } }`。
+  3. 保留现有「连接本地 Gemini Web（API key）」api 方法（读取本地 secrets 的 apiKey）。
+  4. 新增的 `oauth`/`api` 方法不得阻塞；`loader`/`usage`/`models` 行为不变。
+
+### 2.11 上架打包（`./package.json`、`./README.md`、`./LICENSE`）
+- `package.json`：`name: "magpie-gemini-shell"`、`version: 0.2.0`、去掉 `"private": true`、补 `description`、`license: "MIT"`、`keywords`（`magpie-plugin`/`magpie`/`gemini`/`gemini-web`）、`repository`、`homepage`、`bugs`、`files`（`index.mjs`、`lib/`、`README.md`、`LICENSE`）、`engines.node >=22`、`scripts`（`test`、`field-verify`、`check`）、`magpie.icon`。**零 dependencies** 红线不变。
+- `README.md`：中文为主（可含简短英文节），包含：功能概览、安装（Magpie 插件市场搜索 `magpie-gemini-shell` 或本地 `.tgz` 安装）、首次使用三步（自动下载后端 → 无痕窗口复制 cookie 一键登录 → 选模型）、配置项表（与 §1 PluginOptions 一一对应）、已知局限（无原生 FC、无服务端 thinking budget）、安全说明（cookie 只存本机 `~/.local/share/magpie-gemini-web`，不透明上报）、致谢原版 `magpie-gemini-web`（MIT）。
+- `LICENSE`：MIT，含 `Powered by Alma` 徽章不得写进 LICENSE；README 文末按品牌约定附 `[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)`。
+- 新代码文件属于 `lib/` 核心：需同步登记进 `docs/contract.toml` `[structure].core_whitelist` 并调整 `max_core_lines`（现有 8 文件实测 1436 行，新增 `provision.mjs`、`login.mjs` 预算共 ≤700 行 → 上限 ≈2136，取整 `max_core_lines = 2200`；`lib/backend-release.json` 为数据清单不列入 `core_whitelist`、不计入核心行数）。
+
 ## 3. 契约指标公式（与 `docs/contract.toml` 一一对应）
 
 离线验收套件（`test/field-verify.mjs`）输出 `.local/field-metrics.json`，各项指标严格按以下公式计算：
@@ -136,3 +189,5 @@ export interface RepeatGuardOutcome {
 - `host_zero_write_drift`：公式 = `host_dir_mutation_count`（成对快照读取全过程对宿主机 `backendDataDir` 的文件/目录改动次数，含生成 `-shm`/`-wal` 或写 `backend.pid`/`backend.lock`，要求 `== 0`）。
 - `backend_single_instance_drift`：公式 = `abs(actual_spawn_count - expected_spawn_count)`（并发冷启动请求下实际拉起进程数与期望值 `1` 的偏差，要求 `== 0`）。
 - `pid_reconcile_drift`：公式 = `stale_pid_leftover_count`（陈旧 PID 对账后残留无效 PID 文件、误杀健康实例或对 `backendDataDir` 产生写操作的次数，要求 `== 0`）。
+- `provision_hash_reject_rate`：公式 = `hash_rejected_cases / total_bad_download_cases`（下载内容与固定清单 SHA-256 不符或 HTTP 非 2xx 时，拒绝落盘、不覆盖旧二进制、清理临时文件并抛可读错误的比例，要求 `== 1.0`）。
+- `login_rollback_rate`：公式 = `rolled_back_cases / total_failed_check_cases`（cookie 入库后 `check` 返回 `ok:false` 或抛错时，调用 `DELETE /admin/api/cookies/<id>` 回滚并抛脱敏错误的比例，要求 `== 1.0`；含 DELETE 自身失败时错误消息仍保留原始 check 原因并追加 `rollback failed` 的用例）。

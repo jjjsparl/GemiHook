@@ -2,7 +2,7 @@
 cmd = "make field-verify"
 metrics_file = ".local/field-metrics.json"
 sample_rules = [
-  "sample_count >= 18"
+  "sample_count >= 21"
 ]
 drift_rules = [
   "backend_single_instance_drift == 0",
@@ -16,7 +16,9 @@ edge_rules = [
   "repeat_guard_block_rate == 1.0",
   "usage_429_conversion_rate == 1.0",
   "ip_slot_429_normalize_rate == 1.0",
-  "snapshot_fail_open_rate == 1.0"
+  "snapshot_fail_open_rate == 1.0",
+  "provision_hash_reject_rate == 1.0",
+  "login_rollback_rate == 1.0"
 ]
 
 [falsified]
@@ -37,18 +39,22 @@ core_whitelist = [
   "sse-guard.mjs",
   "tool-repair.mjs",
   "repeat-guard.mjs",
-  "forward.mjs"
+  "forward.mjs",
+  "provision.mjs",
+  "login.mjs"
 ]
-max_core_lines = 2400
+max_core_lines = 2200
 
 [audit]
 lifecycle = "Node.js >=22 native ESM Magpie local plugin; offline fault-injection verification before Magpie live mount"
 invariants = [
   "HTTP 200 SSE mid-stream abort emits readable error chunk + finish_reason=stop + [DONE] and aborts upstream",
   "Tool repair handles both tool_calls[].function.arguments and content ```tool_call``` fence fallback",
-  "gemini.db is read via node:sqlite paired snapshot (copy gemini.db-wal then gemini.db, no -shm) into runtimeDir with salt/quick_check validation, one paired retry then fail-open passthrough; zero host writes to ~/.local/share/magpie-gemini-web",
+  "gemini.db is read via node:sqlite paired snapshot (copy gemini.db-wal then gemini.db, no -shm) into runtimeDir with salt/quick_check validation, one paired retry then fail-open passthrough; existing installs incur zero host writes to ~/.local/share/magpie-gemini-web from snapshot reads and backend-manager; ensureProvisioned only creates missing files on fresh install and never overwrites existing ones",
   "429 ip_slot_full / direct IP slot full normalizes to HTTP 429 code=ip_slot_full with valid upstream Retry-After passthrough or ipSlotFullRetryAfterMs (default 900000ms) fallback and never queries gemini.db",
   "Concurrent cold-start requests spawn at most 1 gemini-web2api-go.exe via single-flight lock + runtimeDir/backend.lock + PID reconcile",
+  "Fresh-install provisioning writes config.json (127.0.0.1:18083) and secrets.json (0600) only when missing, downloads the pinned gemini-web2api-go binary, verifies SHA-256 before atomic rename and keeps the old binary on hash mismatch or HTTP non-2xx",
+  "Cookie login parses header/table/JSON forms, requires SID/HSID/SSID/APISID/SAPISID/__Secure-1PSID/OSID, imports via POST /admin/api/cookies then POST /admin/api/cookies/<id>/check, and rolls back via DELETE on failed check; adminToken and cookie values never appear in errors",
   "No API keys, cookies, OSID, or XSRF tokens ever logged or persisted in fixtures"
 ]
 environment = "Windows 11 + Node.js v24.24.0 (ESM + node:test) + Magpie plugin host (127.0.0.1:18083 Go backend)"
