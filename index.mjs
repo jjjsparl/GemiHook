@@ -35,6 +35,12 @@ export function createPluginContext(info, opts, deps = {}) {
   const ensure = deps.ensureBackendFn ?? ((meta, injected) => ensureBackend(meta, injected));
   return { info, opts, deps, kick: () => ensure(info, deps) };
 }
+// The reverse Gemini Web backend advertises 23 ids, but a free/signed-in
+// Google account can only actually chat with Neon and Hydrogen; the rest are
+// Paid/Ultra-gated, aliases, or non-chat media generators. Show only the two
+// that work so the provider UI stays honest and does not offer dead models.
+const ALLOWED_MODEL_IDS = new Set(["gemini-4-neon", "gemini-4-hydrogen"]);
+
 // Modality hints read from the backend's human description. The reverse
 // Gemini Web channel exposes image/video/gif/music/canvas generators next to
 // the chat models; tag them so the provider UI does not treat a video job as
@@ -64,7 +70,7 @@ async function modelList(baseURL, apiKey, deps) {
   const out = {};
   for (const entry of entries) {
     const id = String(entry?.id ?? "").trim();
-    if (!id || Object.hasOwn(out, id)) continue;
+    if (!id || !ALLOWED_MODEL_IDS.has(id) || Object.hasOwn(out, id)) continue;
     const description = String(entry?.description ?? "");
     const modalities = geminiModalities(id, description);
     const reasoning = /thinking|deeper analysis|4 neon|4 argon|4 carbon/.test(id) || /thinking|deeper analysis/.test(description);

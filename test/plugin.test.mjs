@@ -36,7 +36,7 @@ test("models unreachable triggers one ensure and retries", () => fixture(async (
     fetchImpl: async () => {
       calls += 1;
       if (calls === 1) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
-      return new Response(JSON.stringify({ data: [{ id: "gemini-2.5-flash" }] }), { status: 200 });
+      return new Response(JSON.stringify({ data: [{ id: "gemini-4-neon" }] }), { status: 200 });
     },
   };
   const plugin = await plug({ ...opts, manageBackend: true }, deps);
@@ -45,27 +45,29 @@ test("models unreachable triggers one ensure and retries", () => fixture(async (
   assert.equal(ensures - warmed, 1);
   assert.ok(ensures >= 1);
   assert.equal(calls, 2);
-  assert.equal(models["gemini-2.5-flash"].id, "gemini-2.5-flash");
-  assert.equal(models["gemini-2.5-flash"].name, "gemini-2.5-flash");
-  assert.equal(models["gemini-2.5-flash"].api.npm, "@ai-sdk/openai-compatible");
-  assert.deepEqual(models["gemini-2.5-flash"].capabilities.input, { text: true, image: false, audio: false, video: false, pdf: false });
+  assert.equal(models["gemini-4-neon"].id, "gemini-4-neon");
+  assert.equal(models["gemini-4-neon"].name, "gemini-4-neon");
+  assert.equal(models["gemini-4-neon"].api.npm, "@ai-sdk/openai-compatible");
+  assert.deepEqual(models["gemini-4-neon"].capabilities.input, { text: true, image: false, audio: false, video: false, pdf: false });
 }));
 test("models are keyed by real id, not array index", () => fixture(async (opts) => {
   const deps = {
     fetchImpl: async () => new Response(JSON.stringify({ data: [
       { id: "gemini-4-neon", name: "Gemini 4 Neon", description: "fast" },
-      { id: "gemini-4-hydrogen-thinking", object: "model" },
+      { id: "gemini-4-hydrogen", object: "model" },
+      { id: "gemini-4-carbon", description: "paid only, must be filtered" },
       { id: "" },
       { id: "gemini-4-neon" },
     ] }), { status: 200 }),
   };
   const plugin = await plug(opts, deps);
   const models = await plugin.provider.models({}, { auth: { apiKey: KEY } });
-  assert.deepEqual(Object.keys(models), ["gemini-4-neon", "gemini-4-hydrogen-thinking"]);
+  assert.deepEqual(Object.keys(models), ["gemini-4-neon", "gemini-4-hydrogen"]);
   assert.equal(models["gemini-4-neon"].name, "Gemini 4 Neon");
   assert.equal(models["gemini-4-neon"].description, "fast");
-  assert.equal(models["gemini-4-hydrogen-thinking"].name, "gemini-4-hydrogen-thinking");
-  assert.equal(models["gemini-4-hydrogen-thinking"].capabilities.reasoning, true);
+  assert.equal(models["gemini-4-hydrogen"].name, "gemini-4-hydrogen");
+  assert.equal(models["gemini-4-hydrogen"].capabilities.reasoning, false);
+  assert.equal(models["gemini-4-carbon"], undefined, "non-allowlisted model must be filtered out");
   assert.equal(Object.values(models).every((m) => m.id && m.api && m.limit && m.capabilities && m.modalities), true);
 }));
 
