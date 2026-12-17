@@ -2,6 +2,8 @@
   "name": "magpie-gemini-shell",
   "version": "0.2.0",
   "type": "module",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
   "description": "Magpie local plugin for Gemini Web with streaming guard, tool-call repair, usage 429 conversion and backend provisioning.",
   "license": "MIT",
   "keywords": ["magpie-plugin", "magpie", "gemini", "gemini-web", "openai-compatible"],

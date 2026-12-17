@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseOptions, normalizeBaseURL, readLocalBackendInfo } from "../lib/config.mjs";
+import { expandHome, parseOptions, normalizeBaseURL, readLocalBackendInfo } from "../lib/config.mjs";
+import { homedir } from "node:os";
 
 const SECRET = "FAKE-SECRET-VALUE-123";
 
@@ -77,4 +78,32 @@ test("backend read errors never include secret fragments", () => {
     writeFileSync(join(dir, "config.json"), `{"host":"${SECRET}"`);
     noSecret(() => readLocalBackendInfo(dir));
   });
+});
+
+test("expandHome expands ~ to the home dir and leaves other paths alone", () => {
+  assert.equal(expandHome("~"), homedir());
+  assert.equal(expandHome("~/.local/share/magpie-gemini-web"), join(homedir(), ".local", "share", "magpie-gemini-web"));
+  assert.equal(expandHome("~/x"), join(homedir(), "x"));
+  assert.equal(expandHome("/abs/~/x"), "/abs/~/x");
+  assert.equal(expandHome("relative/x"), "relative/x");
+  assert.equal(expandHome("~user/x"), "~user/x");
+});
+
+test("readLocalBackendInfo resolves ~ paths to the real home dir", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mghome-"));
+  try {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ host: "127.0.0.1", port: 18083 }));
+    writeFileSync(join(dir, "secrets.json"), JSON.stringify({ apiKey: "k-home" }));
+    const info = readLocalBackendInfo(dir, join(dir, "rt"));
+    assert.equal(info.configPath, join(dir, "config.json"));
+    assert.equal(info.dbPath, join(dir, "gemini.db"));
+    // "~" must never be joined as a literal folder name.
+    let tildeErr = "";
+    try { readLocalBackendInfo("~/definitely-not-a-real-dir-xyz", "~/definitely-not-a-real-rt"); }
+    catch (e) { tildeErr = String(e.message); }
+    assert.equal(tildeErr.includes("cannot read config.json"), true);
+    assert.equal(tildeErr.includes("~"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

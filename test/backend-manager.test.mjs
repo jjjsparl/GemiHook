@@ -166,3 +166,26 @@ test("ready timeout stops the child and removes pid and lock", { timeout: 2000 }
     assert.equal(existsSync(h.info.lockFile), false);
   });
 });
+
+test("spawn passes -config/-db, cwd and API_KEY/ADMIN_TOKEN from info", { timeout: 2000 }, async () => {
+  const h = harness();
+  h.info.configPath = join(h.info.dbPath, "..", "config.json");
+  h.info.apiKey = "gw_test_key_value";
+  h.info.adminToken = "4d_test_token";
+  let got = null;
+  h.deps.spawnFn = (bin, args, opts) => {
+    got = { bin, args, opts };
+    const child = { pid: 7300, unref() {}, kill() {}, on() {} };
+    h.children.push(child);
+    h.deps.probeFn = async () => true;
+    return child;
+  };
+  await finish(h, async () => {
+    await ensureBackend(h.info, h.deps);
+    assert.deepEqual(got.args, ["-config", h.info.configPath, "-db", h.info.dbPath]);
+    assert.equal(got.opts.cwd, join(h.info.dbPath, ".."));
+    assert.equal(got.opts.detached, true);
+    assert.equal(got.opts.env.API_KEY, "gw_test_key_value");
+    assert.equal(got.opts.env.ADMIN_TOKEN, "4d_test_token");
+  });
+});

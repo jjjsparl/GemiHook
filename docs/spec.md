@@ -27,6 +27,7 @@ export interface PluginOptions {
 export interface LocalBackendInfo {
   origin: string;             // e.g. "[http://127.0.0.1:18083](http://127.0.0.1:18083)"
   baseURL: string;            // e.g. "[http://127.0.0.1:18083/v1](http://127.0.0.1:18083/v1)"
+  configPath: string;         // <backendDataDir>/config.json（ensureBackend spawn 时传给 -config）
   apiKey: string;             // 来自 secrets.json，严禁写入日志
   adminToken?: string;        // 可选：secrets.json 含 adminToken 时读出（供 admin API 鉴权，严禁写入日志/错误）；旧 secrets 可能缺此项
   binPath: string;            // <backendDataDir>/bin/gemini-web2api-go.exe（只读可执行）
@@ -87,7 +88,7 @@ export interface LoginResult {
 - `requireCond(cond, msg)`：前置不变量守卫，不满足立即抛 `Error(msg)`。
 - `normalizeBaseURL(raw)`：去尾斜杠、强制 `http:`/`https:` 协议；非法 URL 立即抛错。
 - `parseOptions(raw = {})`：校验全部 `PluginOptions` 字段类型与数值边界，拒绝未知选项或越界数字（含 `thinkingTimeoutMs <= requestTimeoutMs` 不变量检查）。
-- `readLocalBackendInfo(dataDir, runtimeDir = ".local")`：只读解析 `<dataDir>/config.json` 与 `<dataDir>/secrets.json`，将 `pidFile` 与 `lockFile` 绑定到 `<runtimeDir>`（确保与只读 `dataDir` 完全解耦），返回 `LocalBackendInfo`；缺失或 JSON 损坏时抛可读错误，且错误文本绝不包含 `apiKey`。
+- `readLocalBackendInfo(dataDir, runtimeDir = ".local")`：先把 `dataDir`/`runtimeDir` 的 `~`（`~`、`~/…`）展开为 `os.homedir()`（`expandHome`），再只读解析 `<dataDir>/config.json` 与 `<dataDir>/secrets.json`，将 `pidFile` 与 `lockFile` 绑定到 `<runtimeDir>`（确保与只读 `dataDir` 完全解耦），返回 `LocalBackendInfo`；缺失或 JSON 损坏时抛可读错误，且错误文本绝不包含 `apiKey`。
 
 ### 2.2 `lib/backend-manager.mjs`（18083 托管与对账）
 - `probeHealth(origin, timeoutMs = 1500)`：探测 `GET <origin>/v1/models`（或根路径），连接可达返回 `true`，`ECONNREFUSED`/超时返回 `false`。
@@ -95,7 +96,7 @@ export interface LoginResult {
   1. 先探端口健康：若健康则直接复用现有实例并返回 `{ state: "reused" }`，绝不干扰或误杀已有进程。
   2. 若端口不健康且 `<runtimeDir>/backend.pid` 指向已亡进程：清理陈旧 PID 文件并返回 `{ state: "stale_cleaned" }`。
   3. 若端口不健康但 PID 指向进程仍存活（启动中或 Windows PID 复用）：等待短暂宽限窗口并二次探活；若仍不健康且非本插件活跃子进程则清理陈旧 PID 标记并交由 `ensureBackend` 拉起，绝不盲目强杀未知进程。
-- `ensureBackend(info, deps)`：使用进程内 single-flight Promise 互斥锁 + `<runtimeDir>/backend.lock` 原子锁文件（`O_CREAT | O_EXCL`），确保并发冷启动最多触发一次 `spawn(binPath, args, { detached: true, stdio: "ignore" })`；写 `<runtimeDir>/backend.pid` 后轮询健康直至就绪（默认上限 15s），超时关闭本次拉起的子进程、清理 PID 与锁文件并抛错。全程不对 `backendDataDir` 执行任何写或删操作。
+- `ensureBackend(info, deps)`：使用进程内 single-flight Promise 互斥锁 + `<runtimeDir>/backend.lock` 原子锁文件（`O_CREAT | O_EXCL`），确保并发冷启动最多触发一次 `spawn(binPath, args, { detached: true, stdio: "ignore", cwd: <dataDir>, env: { ...process.env, API_KEY, ADMIN_TOKEN } })`。`args = ["-config", <dataDir>/config.json, "-db", <dataDir>/gemini.db]`（`deps.args` 可覆盖）；`API_KEY`/`ADMIN_TOKEN` 取自 `info.apiKey`/`info.adminToken`（缺省不设）——不传的话 Go 后端会退回读 `gemini.db` kv 表的旧 key 并监听默认 8083/./data，导致 18083 探活永远失败；写 `<runtimeDir>/backend.pid` 后轮询健康直至就绪（默认上限 15s），超时关闭本次拉起的子进程、清理 PID 与锁文件并抛错。全程不对 `backendDataDir` 执行任何写或删操作。
 
 ### 2.3 `lib/usage-limit.mjs`（账号额度耗尽 502→429、本地 IP 限流 `ip_slot_full` 归一化与成对一致性快照只读）
 - `isUsageLimitHint(msg)`：匹配 `/no content frame|usage limit|quota|resource.?exhausted/i`（**注意**：不再把 `rate.?limit` 直接视为账号额度耗尽，避免与本地 IP 限流混淆）。
@@ -146,7 +147,7 @@ export interface LoginResult {
 - `BACKEND_RELEASE`（`lib/backend-release.json`，随包携带的固定清单）：`version`、`repository`、`tag`、`binaries`（`darwin-arm64` / `darwin-x64` / `linux-x64` / `linux-arm64` / `win32-x64` / `win32-arm64` 各自 `asset` + `sha256`），固定版本 `4.35.0-magpie.1`（与原版插件编译产物一致，来源 `BUKOWSKIREAL/magpie-gemini-web` release `backend-v4.35.0-magpie.1`）。
 - `sha256File(path)`：流式/一次性 `createHash("sha256")` 计算文件哈希（64 位小写 hex）。
 - `binaryAsset(platform, arch, manifest)`：返回 `{ url, sha256, asset }`；不支持的平台对立即抛可读错误（含可用平台列表）。
-- `ensureProvisioned(dataDir, options = {})`：幂等，**只操作 `dataDir`**（这是新机首次安装，允许写入；已有文件一律不覆盖）：
+- `ensureProvisioned(dataDir, options = {})`：先把 `~` 展开为 `os.homedir()`，幂等，**只操作 `dataDir`**（这是新机首次安装，允许写入；已有文件一律不覆盖）：
   1. **先只读预检**：若 `config.json`、`secrets.json` 与二进制三者均存在且有效（配置 host/port 合法、secrets 有 apiKey、二进制 SHA-256 匹配清单）→ 直接返回 `{ installed: false, verified: true, createdConfig: false, createdSecrets: false }`，**不执行任何 `mkdirSync`/`chmod`/写入**。否则 `mkdirSync(dataDir, { recursive: true, mode: 0o700 })` 与 `dataDir/bin`（仅在 dataDir 或 bin 尚不存在时创建）。
   2. `config.json` 不存在 → 写入 `{ host: "127.0.0.1", port: 18083, log_requests: false, multi_turn: false, temporary_chat: true, strict_model: true }`（`createdConfig: true`）；已存在 → 只读解析校验（host 非 `127.0.0.1` / port 非法 → 抛错，不擅自改写；缺失 `strict_model` 等字段不作要求）。
   3. `secrets.json` 不存在 → 生成 `{ apiKey: "gw_" + randomBytes(32).hex, adminToken: randomBytes(32).hex }`，`mode: 0o600` 写入（`createdSecrets: true`）；已存在 → 只读校验 `apiKey` 为非空字符串即视为可用（`adminToken` 可选，缺失时为 undefined），绝不覆盖已有文件。
