@@ -151,7 +151,7 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
       cfg.provider["gemini-web"] ??= { name: "Gemini Web", npm: "@ai-sdk/openai-compatible", api: baseURL, models: {} };
     },
     auth: {
-      provider: "gemini-web", icon: ICON, maxConcurrency: 2,
+      provider: "gemini-web", icon: ICON, maxConcurrency: 4,
       methods: [
         {
           type: "api", label: "Connect local Gemini Web",
