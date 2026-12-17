@@ -58,7 +58,7 @@
 
 ## Wave 4 — 转发编排层
 
-- [ ] **T-08 请求转发编排、自愈重试与流式管线串联**
+- [x] **T-08 请求转发编排、自愈重试与流式管线串联**
   - **改动**：创建 `lib/forward.mjs` 与 `test/forward.test.mjs`，实现 `listModels`、`makeOpenAIError` 与 `forwardManaged`：应用 `defaultEffort`、执行 `repeat-guard` 与 `allowTools`/`allowImages` 校验、向上游 18083 转发、遇 `unreachable` 且 `manageBackend=true` 时单次 `ensureBackend` 重试、串联 `maybeConvertUsageLimit` 与 `sse-guard → cite → dropLateReasoning → tool-repair` 管线。预估 280 行。
   - **依赖**：`T-01`、`T-02`、`T-03`、`T-04`、`T-05`、`T-06`、`T-07`
   - **阅读**：`docs/spec.md`、`docs/architecture.md`、`docs/contract.toml`
