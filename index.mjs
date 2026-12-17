@@ -1,14 +1,20 @@
-import { parseOptions, readLocalBackendInfo } from "./lib/config.mjs";
+import { parseOptions, readLocalBackendInfo, normalizeBaseURL } from "./lib/config.mjs";
 import { ensureBackend } from "./lib/backend-manager.mjs";
 import { ensureProvisioned } from "./lib/provision.mjs";
 import { forwardManaged, listModels } from "./lib/forward.mjs";
 import { readUsageWindows } from "./lib/usage-limit.mjs";
+import { parseCookieInput, importCookie, redact } from "./lib/login.mjs";
 
 const ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%234286f4'/%3E%3C/svg%3E";
-function redact(msg, keys) {
-  let text = String(msg ?? "");
-  for (const key of keys) if (typeof key === "string" && key) text = text.split(key).join("[redacted]");
-  return text;
+function deadline(ms, job) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("一键配置超过 180 秒仍未完成")), ms);
+    timer.unref?.();
+  });
+  const work = Promise.resolve().then(job);
+  work.catch(() => {});
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 function splitOptions(options, depsArg) {
   if (options != null && (typeof options !== "object" || Array.isArray(options))) {
@@ -56,7 +62,7 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
     info = { origin: opts.baseURL.replace(/\/v1$/, ""), baseURL: opts.baseURL, apiKey: optKey || "", binPath: "", pidFile: "", lockFile: "", dbPath: "" };
   }
   if (optKey) info.apiKey = optKey;
-  const baseURL = Object.hasOwn(raw, "baseURL") ? opts.baseURL : (info.baseURL || opts.baseURL);
+  let baseURL = Object.hasOwn(raw, "baseURL") ? opts.baseURL : (info.baseURL || opts.baseURL);
   const ctx = createPluginContext(info, opts, deps);
   const secret = [info.apiKey, info.adminToken, optKey];
   if (opts.manageBackend === true) {
@@ -73,6 +79,7 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
         if (optKey) info.apiKey = optKey;
         secret[0] = info.apiKey;
         secret[1] = info.adminToken;
+        if (!Object.hasOwn(raw, "baseURL")) baseURL = info.baseURL || baseURL;
         await ctx.kick();
       }).catch(fail);
     }
@@ -89,10 +96,71 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
     },
     auth: {
       provider: "gemini-web", icon: ICON, maxConcurrency: 2,
-      methods: [{
-        type: "api", label: "Connect local Gemini Web",
-        authorize: async (inputs) => ({ type: "success", key: inputs?.key ?? info.apiKey, metadata: { baseURL } }),
-      }],
+      methods: [
+        {
+          type: "api", label: "Connect local Gemini Web",
+          authorize: async (inputs) => ({ type: "success", key: inputs?.key ?? info.apiKey, metadata: { baseURL } }),
+        },
+        {
+          type: "oauth", label: "一键配置本地 Gemini Web（推荐）",
+          prompts: [{ type: "text", key: "authuser", placeholder: "0" }],
+          authorize: async (inputs) => {
+            try {
+              if (opts.manageBackend === true) {
+                await deadline(180000, async () => {
+                  const provision = deps.ensureProvisionedFn ?? ensureProvisioned;
+                  await provision(opts.backendDataDir, {
+                    ...deps,
+                    platform: deps.platform ?? process.platform,
+                    arch: deps.arch ?? process.arch,
+                    downloadTimeoutMs: deps.downloadTimeoutMs ?? 120000,
+                  });
+                  const next = readLocalBackendInfo(opts.backendDataDir, opts.runtimeDir);
+                  Object.assign(info, next);
+                  if (optKey) info.apiKey = optKey;
+                  secret[0] = info.apiKey;
+                  secret[1] = info.adminToken;
+                  if (!Object.hasOwn(raw, "baseURL")) baseURL = info.baseURL || baseURL;
+                  await ctx.kick();
+                });
+              }
+              if (!info.adminToken) return { type: "failed", error: "secrets.json 缺少 adminToken，请在 18083 admin 页管理" };
+              const adminToken = info.adminToken;
+              const apiKey = info.apiKey;
+              const origin = info.origin;
+              return {
+                url: "https://gemini.google.com/app",
+                method: "code",
+                instructions: "请用无痕窗口打开并登录 Gemini，按 F12 到 Network，复制 gemini.google.com 请求的完整 cookie 行（必须含 OSID），然后直接关闭无痕窗口，不要点退出登录。",
+                callback: async (code) => {
+                  try {
+                    const parsed = parseCookieInput(code);
+                    const picked = inputs?.authuser;
+                    if (picked != null && String(picked).trim() !== "") {
+                      const n = typeof picked === "number" ? picked : Number(String(picked).trim());
+                      if (!Number.isInteger(n) || n < 0 || n > 9) return { type: "failed", error: "authuser 必须是 0 到 9 的整数" };
+                      parsed.authuser = n;
+                    }
+                    const out = await importCookie(origin, adminToken, parsed, { fetchFn: deps.fetchFn, secrets: [apiKey, adminToken] });
+                    return { type: "success", key: info.apiKey, metadata: { baseURL, account: out.id } };
+                  } catch (err) {
+                    return { type: "failed", error: redact(err?.message || err, [apiKey, adminToken, typeof code === "string" ? code : ""]) };
+                  }
+                },
+              };
+            } catch (err) {
+              return { type: "failed", error: redact(err?.message || err, secret) };
+            }
+          },
+        },
+        {
+          type: "api", label: "连接已有后端（地址 + API key）",
+          placeholder: "填写已有后端的 API key，地址放在 baseURL",
+          authorize: async (inputs) => ({
+            type: "success", key: inputs?.key, metadata: { baseURL: normalizeBaseURL(inputs?.baseURL || baseURL) },
+          }),
+        },
+      ],
       async loader(getAuth) {
         const cred = credOf(typeof getAuth === "function" ? await getAuth() : {});
         return {
