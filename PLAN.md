@@ -50,7 +50,7 @@
   - **阅读**：`docs/spec.md`、`lib/config.mjs`
   - **验证**：`make test-backend-manager`；断言：① 18083 已健康时直接复用，0 次 spawn 且不误杀现有进程；② 5 个并发冷启动请求经 single-flight 与原子锁仅触发 1 次 spawn 且对 `backendDataDir` 零写入；③ 陈旧 PID 或 PID 存活但端口宽限后仍不可达时安全对账并拉起，就绪超时则清理本次子进程、PID 与锁文件。
 
-- [ ] **T-07 额度耗尽 502 空帧、本地 IP 限流 429 归一化与成对快照只读窗口查询**
+- [x] **T-07 额度耗尽 502 空帧、本地 IP 限流 429 归一化与成对快照只读窗口查询**
   - **改动**：创建 `lib/usage-limit.mjs` 与 `test/usage-limit.test.mjs`，实现 `isUsageLimitHint`（不再把 `rate.?limit` 误判为账号额度耗尽）、`isIpSlotFullHint`、`normalizeIpSlotFull`（处理上游 `429` 含 `ip_slot_full` / `direct IP slot full` / `limit reached (configure proxies to scale)` / 中文 `本地 RPH 限额`、`本地 RPM 限额`，接收调用方已读出错误体不二次消费 `res`；规则：上游 `Retry-After` 能解析成正整数秒或合法 HTTP-date 就原样透传，不再夹进 `[60,3600]`，缺失或非法时才用 `ipSlotFullRetryAfterMs`（默认 900000ms=15 分钟），`parseOptions` 仅校验 `[1000, 3600000]` 禁止二次夹紧；返回 `code: "ip_slot_full"` 与可读中文提示且不查库）、基于内置 `node:sqlite` 的成对一致性快照只读接口 `readUsageWindows`（在 `runtimeDir` 临时副本目录只复制 `gemini.db-wal` 与 `gemini.db`、不复制 `-shm`，先复制 wal 再复制 db；只打开副本，`-shm`/`-wal` 仅允许生成在副本目录；校验 WAL salt 与完整性检查；打开失败、salt 不一致或完整性不通过时清理后整对重复制一次；仍失败则本轮不查额度、原样透传上游响应 fail open，禁止猜窗口；读完整目录删除；不声称与正在写入的 Go 进程线性一致）与 `maybeConvertUsageLimit`（先 `requireCond(!res.bodyUsed, ...)` 前置守卫，已消费则禁止 clone 原样返回；未消费时以 `res.clone().text()` 读取错误体，先归一化 `ip_slot_full` 429，再处理 502 命中限额走成对快照查窗口，窗口满 100% 转 HTTP `429`、`code: "usage_limit_reached"`、`Retry-After >= 60` 与 `Asia/Shanghai` 中文重置时间，快照重试后仍失败则 fail open 原样透传）。预估 300 行。
   - **依赖**：`T-01`
   - **阅读**：`docs/spec.md`、`lib/config.mjs`
