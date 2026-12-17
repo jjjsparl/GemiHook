@@ -150,3 +150,53 @@ test("fetch timeout, non-network, and PRE_HEADER status stay distinct", async ()
   assert.equal((await run(40, new ReadableStream({ start() {} }))).status, 504);
   assert.equal((await run(5000, new ReadableStream({ start(c) { c.error(Object.assign(new Error("read failed"), { code: "ECONNRESET" })); } }))).status, 502);
 });
+
+test("downgraded model appends a visible notice to SSE before DONE", async () => {
+  const frame = (content) => enc.encode(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`);
+  const fetchImpl = async () => new Response(new ReadableStream({ start(ctrl) {
+    ctrl.enqueue(frame("pong")); ctrl.enqueue(enc.encode("data: [DONE]\n\n")); ctrl.close();
+  } }), { status: 200, headers: { "content-type": "text/event-stream" } });
+  const c = ctx({
+    opts: { requestTimeoutMs: 5000, thinkingTimeoutMs: 5000, loopDetect: false, repairToolJson: false, stripCitations: false },
+    deps: { fetchImpl, upstreamModelReader: async () => "4 Hydrogen" },
+  });
+  c.auth.origin = "http://127.0.0.1:18083"; c.auth.adminToken = "adm";
+  const res = await forwardManaged(URL, { method: "POST", body: JSON.stringify({ model: "gemini-4-neon", messages: [] }) }, c);
+  const rows = events(await res.text());
+  const contents = rows.filter((r) => r !== "[DONE]").map((r) => JSON.parse(r).choices?.[0]?.delta?.content ?? "").join("");
+  assert.match(contents, /\[实际模型：4 Hydrogen\]/);
+  assert.equal(rows.at(-1), "[DONE]");
+});
+
+test("no notice when upstream model matches; fail-open when reader throws", async () => {
+  const frame = (content) => enc.encode(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`);
+  const sseFetch = async () => new Response(new ReadableStream({ start(ctrl) {
+    ctrl.enqueue(frame("pong")); ctrl.enqueue(enc.encode("data: [DONE]\n\n")); ctrl.close();
+  } }), { status: 200, headers: { "content-type": "text/event-stream" } });
+  for (const reader of [async () => "4 Neon", async () => { throw new Error("boom"); }]) {
+    const c = ctx({
+      opts: { requestTimeoutMs: 5000, thinkingTimeoutMs: 5000, loopDetect: false, repairToolJson: false, stripCitations: false },
+      deps: { fetchImpl: sseFetch, upstreamModelReader: reader },
+    });
+    c.auth.origin = "http://127.0.0.1:18083"; c.auth.adminToken = "adm";
+    const res = await forwardManaged(URL, { method: "POST", body: JSON.stringify({ model: "gemini-4-neon", messages: [] }) }, c);
+    const rows = events(await res.text());
+    assert.equal(rows.some((r) => r.includes("实际模型")), false);
+    assert.equal(rows.at(-1), "[DONE]");
+  }
+});
+
+test("downgraded model appends notice to non-stream JSON response", async () => {
+  const c = ctx({
+    opts: {},
+    deps: {
+      fetchImpl: async () => jsonRes(200, { id: "c", model: "gemini-4-neon", choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }] }),
+      upstreamModelReader: async () => "4 Hydrogen",
+    },
+  });
+  c.auth.origin = "http://127.0.0.1:18083"; c.auth.adminToken = "adm";
+  const res = await forwardManaged(URL, { method: "POST", body: JSON.stringify({ model: "gemini-4-neon", messages: [] }) }, c);
+  const body = await res.json();
+  assert.equal(body.model, "gemini-4-neon");
+  assert.match(body.choices[0].message.content, /\[实际模型：4 Hydrogen\]/);
+});

@@ -1,4 +1,4 @@
-TESTS = test-config test-cite test-sse-guard test-tool-repair test-repeat-guard test-backend-manager test-usage-limit test-forward test-plugin test-provision test-login
+TESTS = test-config test-cite test-sse-guard test-tool-repair test-repeat-guard test-backend-manager test-usage-limit test-forward test-upstream-model test-plugin test-provision test-login
 .PHONY: check-scaffold $(TESTS) field-verify check
 
 check-scaffold:

@@ -144,6 +144,7 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
     apiKey: auth?.key ?? auth?.apiKey ?? info.apiKey,
     baseURL: auth?.metadata?.baseURL || auth?.baseURL || baseURL,
     dbPath: info.dbPath, runtimeDir: opts.runtimeDir,
+    origin: info.origin, adminToken: info.adminToken,
   });
   return {
     config: async (cfg) => {
@@ -226,6 +227,7 @@ export async function GeminiWebShellPlugin(input, options = {}, depsArg) {
             deps: {
               fetchImpl: deps.fetchImpl, usageReader: deps.usageReader, spawnFn: deps.spawnFn,
               probeFn: deps.probeFn, isAliveFn: deps.isAliveFn,
+              upstreamModelReader: deps.upstreamModelReader,
               ensureBackendFn: opts.manageBackend ? () => ctx.kick() : undefined,
             },
           }),
