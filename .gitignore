@@ -6,4 +6,6 @@ node_modules/
 .alma-snapshots/
 .afield/
 tmp/
+AGENTS.md
+PLAN.md
 HANDOVER.md
