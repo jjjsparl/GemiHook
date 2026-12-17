@@ -35,6 +35,18 @@ export function createPluginContext(info, opts, deps = {}) {
   const ensure = deps.ensureBackendFn ?? ((meta, injected) => ensureBackend(meta, injected));
   return { info, opts, deps, kick: () => ensure(info, deps) };
 }
+// Modality hints read from the backend's human description. The reverse
+// Gemini Web channel exposes image/video/gif/music/canvas generators next to
+// the chat models; tag them so the provider UI does not treat a video job as
+// a chat completion (and so it renders the capability chips at all).
+function geminiModalities(id, description) {
+  const d = String(description ?? "").toLowerCase();
+  if (/image|nano banana|canvas/.test(d)) return { input: ["text"], output: ["text", "image"] };
+  if (/video|veo/.test(d)) return { input: ["text"], output: ["text", "video"] };
+  if (/gif|animated/.test(d)) return { input: ["text"], output: ["text", "image"] };
+  if (/music|lyria|audio/.test(d)) return { input: ["text"], output: ["text", "audio"] };
+  return { input: ["text"], output: ["text"] };
+}
 async function modelList(baseURL, apiKey, deps) {
   const res = await (deps.listModels ?? listModels)(baseURL, apiKey, deps);
   let body;
@@ -47,12 +59,37 @@ async function modelList(baseURL, apiKey, deps) {
   // Magpie's plugin contract wants { [id]: { id, name, ... } }, not the raw
   // OpenAI { data: [...] } array. Handing it an array makes Magpie register
   // placeholder ids like gemini-web/0..22, which the backend rejects (400).
+  // The provider UI also reads api/limit/capabilities/modalities off every
+  // entry; returning a bare {id,name} makes the providers page crash.
   const out = {};
   for (const entry of entries) {
     const id = String(entry?.id ?? "").trim();
     if (!id || Object.hasOwn(out, id)) continue;
-    const model = { ...entry, id, name: String(entry?.name ?? entry?.display_name ?? id) };
-    out[id] = model;
+    const description = String(entry?.description ?? "");
+    const modalities = geminiModalities(id, description);
+    const reasoning = /thinking|deeper analysis|4 neon|4 argon|4 carbon/.test(id) || /thinking|deeper analysis/.test(description);
+    out[id] = {
+      id,
+      name: String(entry?.name ?? entry?.display_name ?? id),
+      api: { id, url: baseURL, npm: "@ai-sdk/openai-compatible" },
+      status: "active",
+      description,
+      limit: { context: 1048576, output: 65536 },
+      modalities,
+      capabilities: {
+        temperature: true,
+        reasoning,
+        toolcall: true,
+        attachment: false,
+        input: { text: true, image: false, audio: false, video: false, pdf: false },
+        output: {
+          text: modalities.output.includes("text"),
+          image: modalities.output.includes("image"),
+          audio: modalities.output.includes("audio"),
+          video: modalities.output.includes("video"),
+        },
+      },
+    };
   }
   return out;
 }

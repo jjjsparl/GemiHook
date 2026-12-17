@@ -45,7 +45,10 @@ test("models unreachable triggers one ensure and retries", () => fixture(async (
   assert.equal(ensures - warmed, 1);
   assert.ok(ensures >= 1);
   assert.equal(calls, 2);
-  assert.deepEqual(models, { "gemini-2.5-flash": { id: "gemini-2.5-flash", name: "gemini-2.5-flash" } });
+  assert.equal(models["gemini-2.5-flash"].id, "gemini-2.5-flash");
+  assert.equal(models["gemini-2.5-flash"].name, "gemini-2.5-flash");
+  assert.equal(models["gemini-2.5-flash"].api.npm, "@ai-sdk/openai-compatible");
+  assert.deepEqual(models["gemini-2.5-flash"].capabilities.input, { text: true, image: false, audio: false, video: false, pdf: false });
 }));
 test("models are keyed by real id, not array index", () => fixture(async (opts) => {
   const deps = {
@@ -62,7 +65,8 @@ test("models are keyed by real id, not array index", () => fixture(async (opts) 
   assert.equal(models["gemini-4-neon"].name, "Gemini 4 Neon");
   assert.equal(models["gemini-4-neon"].description, "fast");
   assert.equal(models["gemini-4-hydrogen-thinking"].name, "gemini-4-hydrogen-thinking");
-  assert.equal(Object.values(models).every((m) => m.id), true);
+  assert.equal(models["gemini-4-hydrogen-thinking"].capabilities.reasoning, true);
+  assert.equal(Object.values(models).every((m) => m.id && m.api && m.limit && m.capabilities && m.modalities), true);
 }));
 
 test("usage windows never echo the api key", () => fixture(async (opts) => {
