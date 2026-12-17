@@ -80,7 +80,7 @@
 
 ## Wave 6 — 商店新机自举与上架元数据（并行 x2）
 
-- [ ] **T-11 新机后端自举：固定版本下载校验与数据目录初始化**
+- [x] **T-11 新机后端自举：固定版本下载校验与数据目录初始化**
   - **改动**：创建 `lib/provision.mjs`、`lib/backend-release.json` 与 `test/provision.test.mjs`，并修改 `Makefile`（`TESTS` 增加 `test-provision`）、`lib/config.mjs`（`readLocalBackendInfo` 增加可选 `adminToken` 字段，错误消息仍脱敏）与 `./index.mjs`（`manageBackend === true` 且本地 `config.json`/`secrets.json` 缺失时，初始化阶段异步非阻塞 `ensureProvisioned(backendDataDir, deps)` → 成功后重读 info → `ensureBackend`；`config.json` 存在但损坏不自动覆盖，仅日志脱敏报错）。实现 `sha256File`、`binaryAsset(platform, arch, manifest)`（6 平台清单锁定 `4.35.0-magpie.1`，不支持平台抛可读错误）、`ensureProvisioned(dataDir, options)`：缺 `config.json` 写 `{host:"127.0.0.1",port:18083,log_requests:false,multi_turn:false,temporary_chat:true,strict_model:true}`；缺 `secrets.json` 生成 `{apiKey:"gw_"+64hex, adminToken:64hex}` 以 `mode:0o600` 写入；二进制存在且 SHA-256 一致直接通过；已存在但哈希不符 → 绝不替换、直接抛 `provision stage: verify` 可读错误；不存在 → 用 `options.fetchFn ?? fetch`（带超时）下载到 `bin/*.tmp-*`，先校验 HTTP 2xx 与 SHA-256，通过后原子 `renameSync` 落盘并 `chmod 0o700`；哈希不符/非 2xx/超时 → 删除临时文件、保留旧二进制、抛带 `provision stage: download|verify` 的可读错误（消息不含 secrets）；`config.json`/`secrets.json`（`adminToken` 可选、已有不覆盖）与二进制三者齐全且有效时对 dataDir 零写入；返回 `ProvisionResult`；全程幂等不覆盖已有文件。预估 320 行。
   - **依赖**：`T-06`、`T-09`
   - **阅读**：`docs/spec.md`、`lib/config.mjs`、`index.mjs`
