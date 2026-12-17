@@ -44,7 +44,7 @@
   - **阅读**：`docs/spec.md`、`docs/architecture.md`
   - **验证**：`make test-repeat-guard`；断言：① 参数键序不同或并行顺序不同的连续调用计为同一签名，达到 3 次时注入收尾提示；② 中间插入不同工具或非合法 JSON 参数时正确重置或降级不抛错；③ `allowTools=false` 携 `tools` 或 `allowImages=false` 携 `image_url` 返回 400，且不修改原 `messages` 引用。
 
-- [ ] **T-06 本地 18083 后端进程托管与 PID 对账**
+- [x] **T-06 本地 18083 后端进程托管与 PID 对账**
   - **改动**：创建 `lib/backend-manager.mjs` 与 `test/backend-manager.test.mjs`，实现 `probeHealth`、`reconcilePid`（先探活复用、陈旧 PID 清理、端口不健康但 PID 存活时宽限二次探活且不误杀）与 `ensureBackend`（进程内 single-flight 互斥锁 + `<runtimeDir>/backend.lock` 原子锁文件、`detached: true` 拉起 `gemini-web2api-go.exe`、写 `<runtimeDir>/backend.pid`、就绪轮询与超时清理，绝不写 `backendDataDir`）。预估 270 行。
   - **依赖**：`T-01`
   - **阅读**：`docs/spec.md`、`lib/config.mjs`
